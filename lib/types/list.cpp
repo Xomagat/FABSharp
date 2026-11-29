@@ -321,7 +321,7 @@ template<class T> FabList<T>* list_slice(FabList<T>* l, int start, int length)
     auto* r = list_new<T>();
     if (start < 0 || start >= l->len || length <= 0) return r;
 
-    if (start + length > l->len)
+    if (length > l->len - start)
         length = l->len - start;
 
     list_reserve(r, length);
@@ -338,7 +338,7 @@ inline void print_elem(unsigned char v) { printf("%s", v ? "true" : "false"); }
 inline void print_elem(long long v)     { printf("%lld", v); }
 inline void print_elem(float v)         { printf("%f", (double)v); }
 inline void print_elem(double v)        { printf("%f", v); }
-inline void print_elem(const char* v)   { printf("%s", v); }
+inline void print_elem(const char* v)   { printf("%s", v ? v : ""); }
 inline void print_elem(void* v)         { printf("%p", v); }
 
 template<class T> void list_print(FabList<T>* l)
@@ -529,7 +529,7 @@ extern "C" void* fab_slist_slice(void* h, int start, int length, int esz)
     FabRaw* l = RAW(h);
     FabRaw* r = (FabRaw*)list_new<void*>();
     if (start < 0 || start >= l->len || length <= 0) return r;
-    if (start + length > l->len) length = l->len - start;
+    if (length > l->len - start) length = l->len - start;
     raw_reserve(r, length, esz);
     memcpy(r->data, raw_at(l, start, esz), (size_t)length * (size_t)esz);
     r->len = length;

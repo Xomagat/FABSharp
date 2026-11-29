@@ -33,7 +33,7 @@ static char* dup_n(const char* s, size_t n)
 
 static char* empty() { return dup_n("", 0); }
 
-static char g_err[160] = "";
+static thread_local char g_err[160] = "";
 static void set_errno(const char* what) { snprintf(g_err, sizeof g_err, "%s: %s", what, strerror(errno)); }
 static void set_msg(const char* msg)    { snprintf(g_err, sizeof g_err, "%s", msg); }
 
@@ -255,17 +255,25 @@ extern "C" bool fab_file_put_char(void* h, char c)
     return f && fputc((unsigned char)c, f) != EOF;
 }
 
+#ifdef _WIN32
+static inline int       fab_fseek64(FILE* f, long long off, int w) { return _fseeki64(f, off, w); }
+static inline long long fab_ftell64(FILE* f)                       { return _ftelli64(f); }
+#else
+static inline int       fab_fseek64(FILE* f, long long off, int w) { return fseeko(f, (off_t)off, w); }
+static inline long long fab_ftell64(FILE* f)                       { return (long long)ftello(f); }
+#endif
+
 // Position
 extern "C" long long fab_file_size(void* h)
 {
     FILE* f = need(h);
     if (!f) return -1;
 
-    long cur = ftell(f);
-    if (cur < 0 || fseek(f, 0, SEEK_END) != 0) { set_errno("size"); return -1; }
+    long long cur = fab_ftell64(f);
+    if (cur < 0 || fab_fseek64(f, 0, SEEK_END) != 0) { set_errno("size"); return -1; }
 
-    long long n = ftell(f);
-    fseek(f, cur, SEEK_SET);
+    long long n = fab_ftell64(f);
+    fab_fseek64(f, cur, SEEK_SET);
     return n;
 }
 
@@ -273,14 +281,14 @@ extern "C" long long fab_file_tell(void* h)
 {
     FILE* f = need(h);
     if (!f) return -1;
-    return ftell(f);
+    return fab_ftell64(f);
 }
 
 extern "C" bool fab_file_seek(void* h, long long pos)
 {
     FILE* f = need(h);
     if (!f) return false;
-    if (fseek(f, (long)pos, SEEK_SET) == 0) return true;
+    if (fab_fseek64(f, pos, SEEK_SET) == 0) return true;
     set_errno("seek");
     return false;
 }
@@ -296,6 +304,7 @@ extern "C" void fab_file_rewind(void* h)
 // Paths (no handle needed)
 extern "C" bool fab_path_exists(const char* path)
 {
+    if (!path || !*path) return false;
     FILE* f = fopen(path, "rb");
     if (!f) return false;
     fclose(f);
@@ -304,16 +313,18 @@ extern "C" bool fab_path_exists(const char* path)
 
 extern "C" long long fab_path_size(const char* path)
 {
+    if (!path || !*path) { set_msg("empty path"); return -1; }
     FILE* f = fopen(path, "rb");
     if (!f) { set_errno(path); return -1; }
-    fseek(f, 0, SEEK_END);
-    long long n = ftell(f);
+    if (fab_fseek64(f, 0, SEEK_END) != 0) { set_errno(path); fclose(f); return -1; }
+    long long n = fab_ftell64(f);
     fclose(f);
     return n;
 }
 
 extern "C" char* fab_path_read(const char* path)
 {
+    if (!path || !*path) { set_msg("empty path"); return empty(); }
     FILE* f = fopen(path, "rb");
     if (!f) { set_errno(path); return empty(); }
     char* s = read_rest(f);
@@ -323,6 +334,8 @@ extern "C" char* fab_path_read(const char* path)
 
 static bool write_mode(const char* path, const char* text, const char* mode)
 {
+    if (!path || !*path) { set_msg("empty path"); return false; }
+    if (!text) text = "";
     FILE* f = fopen(path, mode);
     if (!f) { set_errno(path); return false; }
     bool ok = fputs(text, f) >= 0;
@@ -334,6 +347,7 @@ extern "C" bool fab_path_append(const char* p, const char* t) { return write_mod
 
 extern "C" void* fab_path_lines(const char* path)
 {
+    if (!path || !*path) { set_msg("empty path"); return fab_list_new_string(); }
     FILE* f = fopen(path, "rb");
     if (!f) { set_errno(path); return fab_list_new_string(); }
     void* list = lines_from(f);
@@ -343,6 +357,7 @@ extern "C" void* fab_path_lines(const char* path)
 
 extern "C" bool fab_path_delete(const char* path)
 {
+    if (!path || !*path) { set_msg("empty path"); return false; }
     if (remove(path) == 0) return true;
     set_errno(path);
     return false;
@@ -350,6 +365,7 @@ extern "C" bool fab_path_delete(const char* path)
 
 extern "C" bool fab_path_rename(const char* from, const char* to)
 {
+    if (!from || !to || !*from || !*to) { set_msg("empty path"); return false; }
     if (rename(from, to) == 0) return true;
     set_errno(from);
     return false;

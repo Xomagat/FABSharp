@@ -19,17 +19,22 @@ inline void emit_function_body(CodegenContext& ctx, llvm::Function* fn, const st
                                bool is_static = false, bool has_try = false)
 {
     auto* saved_bb   = ctx.builder.GetInsertBlock();
-    auto saved_vars  = ctx.variables;
-    auto saved_types = ctx.var_types;
-    auto saved_const = ctx.const_vars;
-    auto saved_cls   = ctx.current_class;
-    auto saved_ret   = ctx.current_ret;
-    auto saved_has_try  = ctx.volatile_locals;
+    auto saved_vars   = ctx.variables;
+    auto saved_types  = ctx.var_types;
+    auto saved_const  = ctx.const_vars;
+    auto saved_owned  = ctx.var_owned;
+    auto saved_scopes = std::move(ctx.scopes);
+    auto saved_cols   = std::move(ctx.try_collectors);
+    auto saved_cls    = ctx.current_class;
+    auto saved_ret    = ctx.current_ret;
+    auto saved_has_try = ctx.volatile_locals;
 
     ctx.variables.clear(); ctx.var_types.clear(); ctx.const_vars.clear();
+    ctx.var_owned.clear(); ctx.scopes.clear(); ctx.try_collectors.clear();
     ctx.current_class = this_class;
     ctx.current_ret = ret;
     ctx.volatile_locals = has_try;
+    raii_push_scope(ctx);
 
     ctx.builder.SetInsertPoint(llvm::BasicBlock::Create(ctx.context, "entry", fn));
 
@@ -53,6 +58,7 @@ inline void emit_function_body(CodegenContext& ctx, llvm::Function* fn, const st
     }
 
     body.codegen(ctx);
+    raii_pop_scope(ctx);
 
     if (!ctx.builder.GetInsertBlock()->getTerminator())
     {
@@ -61,6 +67,7 @@ inline void emit_function_body(CodegenContext& ctx, llvm::Function* fn, const st
     }
 
     ctx.variables = saved_vars; ctx.var_types = saved_types; ctx.const_vars = saved_const;
+    ctx.var_owned = saved_owned; ctx.scopes = std::move(saved_scopes); ctx.try_collectors = std::move(saved_cols);
     ctx.current_class = saved_cls; ctx.current_ret = saved_ret; ctx.volatile_locals = saved_has_try;
     if (saved_bb) ctx.builder.SetInsertPoint(saved_bb);
     else          ctx.builder.ClearInsertionPoint();
@@ -98,6 +105,7 @@ public:
     void set_defaults(std::vector<std::shared_ptr<Expression>> d) { defaults = std::move(d); }
     auto get_defaults() const { return defaults; }
     void set_has_try(bool ht) { has_try = ht; }
+    bool get_has_try() const { return has_try; }
 
     void codegen(CodegenContext &context) const override
     {
@@ -140,11 +148,18 @@ public:
         auto save_variables = context.variables;
         auto save_var_types = context.var_types;
         auto save_const     = context.const_vars;
+        auto save_owned     = context.var_owned;
+        auto save_scopes    = std::move(context.scopes);
+        auto save_cols      = std::move(context.try_collectors);
         auto save_ret       = context.current_ret;
         auto save_class     = context.current_class;
+        auto save_volatile  = context.volatile_locals;
 
+        context.variables.clear(); context.var_types.clear(); context.const_vars.clear();
+        context.var_owned.clear(); context.scopes.clear(); context.try_collectors.clear();
         context.current_ret   = type;
         context.current_class = "";
+        raii_push_scope(context);
 
         int i = 0;
         for (auto& arg : function->args())
@@ -169,6 +184,7 @@ public:
 
         context.volatile_locals = has_try;
         body->codegen(context);
+        raii_pop_scope(context);
 
         if (!context.builder.GetInsertBlock()->getTerminator())
         {
@@ -178,10 +194,13 @@ public:
                 context.builder.CreateRet(llvm::Constant::getNullValue(type_to_llvm(type, context.builder)));
         }
 
-        context.volatile_locals = false;
+        context.volatile_locals = save_volatile;
         context.variables = save_variables;
         context.var_types = save_var_types;
         context.const_vars    = save_const;
+        context.var_owned     = save_owned;
+        context.scopes        = std::move(save_scopes);
+        context.try_collectors = std::move(save_cols);
         context.current_ret   = save_ret;
         context.current_class = save_class;
         if (save_insert_block) context.builder.SetInsertPoint(save_insert_block);

@@ -100,7 +100,7 @@ template<class T> T dict_own(T x) { return x; }
 // Core
 template<class K, class V> FabDict<K,V>* dict_new()
 {
-    auto* d = (FabDict<K,V>*)malloc(sizeof(FabDict<K,V>));
+    auto* d = (FabDict<K,V>*)fab_xmalloc(sizeof(FabDict<K,V>));
     d->keys = nullptr; d->vals = nullptr; d->index = nullptr; d->alive = nullptr;
     d->len = d->cap = d->icap = d->dead = 0;
     return d;
@@ -170,15 +170,16 @@ template<class K, class V> void dict_compact(FabDict<K,V>* d)
 
 template<class K, class V> void dict_grow(FabDict<K,V>* d)
 {
+    if (d->cap > INT_MAX / 4) fab_oom();
     d->cap  = d->cap ? d->cap * 2 : 4;
     d->icap = d->cap * 2;
 
-    d->keys  = (K*)realloc(d->keys, d->cap * sizeof(K));
-    d->vals  = (V*)realloc(d->vals, d->cap * sizeof(V));
-    d->alive = (unsigned char*)realloc(d->alive, d->cap);
+    d->keys  = (K*)fab_xrealloc(d->keys, (size_t)d->cap * sizeof(K));
+    d->vals  = (V*)fab_xrealloc(d->vals, (size_t)d->cap * sizeof(V));
+    d->alive = (unsigned char*)fab_xrealloc(d->alive, (size_t)d->cap);
 
     free(d->index);
-    d->index = (int*)malloc(d->icap * sizeof(int));
+    d->index = (int*)fab_xmalloc((size_t)d->icap * sizeof(int));
 
     dict_reindex(d);
 }
@@ -311,6 +312,7 @@ template<class K, class V> FabDict<K,V>* dict_copy(FabDict<K,V>* d)
 
 template<class K, class V> void dict_merge(FabDict<K,V>* d, FabDict<K,V>* o)
 {
+    if (!d || !o || d == o) return;
     for (int i = 0; i < o->len; ++i)
         if (o->alive[i]) dict_set(d, o->keys[i], o->vals[i]);
 }
@@ -323,7 +325,7 @@ inline void print_elem(unsigned char v) { printf("%s", v ? "true" : "false"); }
 inline void print_elem(long long v)     { printf("%lld", v); }
 inline void print_elem(float v)         { printf("%f", (double)v); }
 inline void print_elem(double v)        { printf("%f", v); }
-inline void print_elem(const char* v)   { printf("%s", v); }
+inline void print_elem(const char* v)   { printf("%s", v ? v : ""); }
 inline void print_elem(void* v)         { printf("%p", v); }
 
 template<class K, class V> void dict_print(FabDict<K,V>* d)
@@ -398,6 +400,7 @@ extern "C" void fab_slist_reserve(void* l, int n, int esz);
 
 template<class K> void sbox_free_all(FabDict<K, void*>* d)
 {
+    if (!d) return;
     for (int i = 0; i < d->len; ++i)
         if (d->alive[i]) free(d->vals[i]);
 }

@@ -52,8 +52,9 @@ inline int add_source(const std::string& path, const std::string& text)
 
 inline std::string source_line(int file, int line)
 {
-    auto& f = g_sources[file];
     if (file < 0 || file >= (int)g_sources.size()) return "";
+    auto& f = g_sources[file];
+    if (line < 1 || (size_t)line > f.starts.size()) return "";
     size_t b = f.starts[line - 1];
     size_t e = f.text.find('\n', b);
     std::string s = f.text.substr(b, e == std::string::npos ? std::string::npos : e - b);

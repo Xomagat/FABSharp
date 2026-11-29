@@ -182,6 +182,7 @@ inline llvm::Value* emit_spawn(CodegenContext& ctx, const std::string& fname,
         llvm::FunctionType::get(b.getPtrTy(), {b.getPtrTy(), b.getPtrTy(), b.getPtrTy()}, false));
     llvm::Value* r = b.CreateCall(startFn, {th, thunk, env});
     ctx.value_types[r] = "thread";
+    ctx.owned_values.insert(r);
     return r;
 }
 
@@ -294,6 +295,16 @@ public:
 
         llvm::Value* r = ctx.builder.CreateCall(callee, coerced);
         ctx.value_types[r] = info.return_type;
+        if (is_raii_type(info.return_type))
+        {
+            const std::string& sym = info.symbol;
+            bool borrows = sym.starts_with("fab_list_get_")    || sym.starts_with("fab_list_first_")
+                        || sym.starts_with("fab_list_last_")   || sym.starts_with("fab_list_min_")
+                        || sym.starts_with("fab_list_max_")    || sym.starts_with("fab_list_pop_")
+                        || sym.starts_with("fab_dict_get_")    || sym.starts_with("fab_dict_value_at_")
+                        || sym.starts_with("fab_dict_pop_");
+            if (!borrows) ctx.owned_values.insert(r);
+        }
         return r;
     }
 

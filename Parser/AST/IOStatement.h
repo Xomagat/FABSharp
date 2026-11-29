@@ -121,6 +121,9 @@ public:
             AssigementStatement(type, name, nullptr, false).codegen(context);
         }
 
+        if (context.const_vars.contains(name))
+            throw std::runtime_error("Cannot read into const variable '" + name + "'!");
+
         auto it = context.variables.find(name);
         if (it == context.variables.end())
             throw std::runtime_error("Variable {" + name + "} not found (codegen)!");
@@ -159,7 +162,7 @@ public:
         {
             fmt = context.builder.CreateGlobalStringPtr("%lf");
         }
-        else if (varType->isPointerTy()) // string
+        else if (context.var_types[name] == "string") // string
         {
             auto& b = context.builder;
             auto allocFn = context.module.getOrInsertFunction("fab_alloc",

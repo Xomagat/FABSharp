@@ -33,6 +33,7 @@ public:
             llvm::Value* vv = value.is_null_literal()
                 ? llvm::Constant::getNullValue(type_to_llvm(v, b))
                 : value.codegen_expected(ctx, v);
+            raii_release_expr(ctx, value);
             emit_dict_set(ctx, t, base, kv, vv);
             return;
         }
@@ -50,6 +51,7 @@ public:
         llvm::Value* v = value.is_null_literal()
             ? llvm::Constant::getNullValue(et)
             : value.codegen_expected(ctx, elem);
+        raii_release_expr(ctx, value);
         v = coerceToType(v, et, b);
 
         llvm::Value* data = b.CreateLoad(b.getPtrTy(), base, "list.data");
@@ -69,6 +71,8 @@ public:
         llvm::Type* et = type_to_llvm(elem_out, b);
 
         llvm::Value* idx = coerceToType(index->codegen(ctx), b.getInt64Ty(), b);
+        emit_null_check(ctx, list, "Null reference: list index");
+        emit_list_bounds(ctx, list, idx);
         llvm::Value* data = b.CreateLoad(b.getPtrTy(), list, "list.data");
         return b.CreateGEP(et, data, idx, "list.elem");
     }
@@ -129,6 +133,11 @@ public:
 
         if (t == "string")
         {
+            emit_null_check(ctx, base, "Null reference: string index");
+            auto lenFn = ctx.module.getOrInsertFunction("fab_length",
+                llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy()}, false));
+            llvm::Value* len = b.CreateZExt(b.CreateCall(lenFn, {base}), b.getInt64Ty());
+            emit_fail_if(ctx, b.CreateICmpUGE(idx, len), "String index out of range");
             llvm::Value* p = b.CreateGEP(b.getInt8Ty(), base, idx);
             return b.CreateLoad(b.getInt8Ty(), p);
         }

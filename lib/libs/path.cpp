@@ -754,7 +754,7 @@ extern "C" bool fab_fs_copy_dir(const char* from, const char* to)
     char* a = fab_fs_abs_path(from);
     char* b = fab_fs_abs_path(to);
     size_t la = strlen(a);
-    bool inside = strncmp(a, b, la) == 0 && (b[la] == '\0' || b[la] == '/' || a[la - 1] == '/');
+    bool inside = la > 0 && strncmp(a, b, la) == 0 && (b[la] == '\0' || b[la] == '/' || a[la - 1] == '/');
     if (inside) return false;
 
     return copy_tree(from, to);
@@ -824,9 +824,9 @@ extern "C" void* fab_tmp_new(const char* prefix)
 {
     static unsigned counter = 0;
     const char* pre = S(prefix);
-    if (strchr(pre, '/') || strchr(pre, '\\')) pre = "fab_";
+    if (strchr(pre, '/') || strchr(pre, '\\') || strstr(pre, "..")) pre = "fab_";
 
-    char* base = fab_fs_temp_dir();
+    char* base = fab_pth_normalize(fab_fs_temp_dir());
 #ifdef _WIN32
     unsigned pid = (unsigned)GetCurrentProcessId();
 #else
@@ -836,8 +836,8 @@ extern "C" void* fab_tmp_new(const char* prefix)
     for (int attempt = 0; attempt < 100; ++attempt)
     {
         char name[96];
-        snprintf(name, sizeof name, "%s%x_%x_%x", pre, pid, (unsigned)time(nullptr), ++counter);
-        char* full = fab_pth_join(base, name);
+        snprintf(name, sizeof name, "%.40s%x_%x_%x", pre, pid, (unsigned)time(nullptr), ++counter);
+        char* full = fab_pth_normalize(fab_pth_join(base, name));
 
         if (!mk_private(full)) continue;                // exists already: next name (mkdir is atomic)
 

@@ -78,10 +78,10 @@ struct Now { int y, mo, d, h, mi, s, wd, yd; };
 static Now now_local()
 {
     time_t t = time(nullptr);
+    struct tm tmv{};
 #ifdef _WIN32
-    struct tm tmv = *localtime(&t);
+    localtime_s(&tmv, &t);
 #else
-    struct tm tmv;
     localtime_r(&t, &tmv);
 #endif
     return { tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec,

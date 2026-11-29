@@ -17,13 +17,21 @@ class Statement;
 
 struct GlobalInfo { llvm::GlobalVariable* gv; std::string type; bool is_const; };
 
-struct TryScope { const Statement* fin; };
+struct ScopeVar
+{
+    llvm::AllocaInst* slot;
+    llvm::AllocaInst* owned;
+    std::string type;
+};
+
+struct TryScope { const Statement* fin; size_t scope_depth = 0; };
 
 struct LoopTargets
 {
     llvm::BasicBlock* continueTarget;
     llvm::BasicBlock* breakTarget;
     size_t try_depth = 0;
+    size_t scope_depth = 0;
 };
 
 struct FieldInfo  { std::string name, type; bool is_public; std::string owner;
@@ -106,5 +114,10 @@ struct CodegenContext
     std::string       current_file;
     llvm::Function*   init_fn   = nullptr;
     llvm::BasicBlock* init_tail = nullptr;
+
+    std::vector<std::vector<ScopeVar>> scopes;
+    std::unordered_map<std::string, llvm::AllocaInst*> var_owned;
+    std::unordered_set<llvm::Value*> owned_values;
+    std::vector<std::vector<ScopeVar>*> try_collectors;
 };
 

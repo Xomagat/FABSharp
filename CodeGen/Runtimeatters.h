@@ -104,7 +104,7 @@ inline bool rt_is_readonly(const std::string& n)
         "fab_list_first_", "fab_list_last_", "fab_list_contains_", "fab_list_index_of_",
         "fab_list_count_", "fab_list_min_", "fab_list_max_",
         "fab_dict_get_", "fab_dict_contains_", "fab_dict_length_", "fab_dict_empty_",
-        "fab_dict_capacity_", "fab_dict_key_at_", "fab_dict_value_at_"};
+        "fab_dict_capacity_"};
     for (auto* p : prefixes)
         if (n.starts_with(p)) return true;
     return false;

@@ -26,8 +26,8 @@ static bool stdout_is_console()
 #else
 #include <unistd.h>
 #define FAB_ISATTY(fd) isatty(fd)
-#define FAB_WRITE(p, n) fwrite_unlocked((p), 1, (n), stdout)
-#define FAB_PUTC(c)     putc_unlocked((c), stdout)
+#define FAB_WRITE(p, n) fwrite((p), 1, (n), stdout)
+#define FAB_PUTC(c)     putc((c), stdout)
 static bool stdout_is_console() { return isatty(1) != 0; }
 #endif
 

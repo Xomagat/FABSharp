@@ -24,12 +24,12 @@ public:
             llvm::Value* v = expr->is_null_literal() ? llvm::Constant::getNullValue(it)
                                              : expr->codegen_expected(context, context.current_ret);
             v = coerceToType(v, it, context.builder);
-            emit_unwind_to(context, 0);
+            emit_unwind_to(context, 0, 0, v);
             context.builder.CreateRet(v);
         }
         else
         {
-            emit_unwind_to(context, 0);
+            emit_unwind_to(context, 0, 0, nullptr);
             context.builder.CreateRetVoid();
         }
     }

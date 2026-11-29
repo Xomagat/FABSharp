@@ -5,6 +5,7 @@
 #pragma once
 #include <memory>
 
+#include "AssigementStatement.h"
 #include "Expression.h"
 #include "Statement.h"
 
@@ -135,6 +136,8 @@ public:
         auto saveVar = context.variables;
         auto saveConst = context.const_vars;
         auto save_var_types = context.var_types;
+        auto save_owned = context.var_owned;
+        raii_push_scope(context);
 
         for (auto& s : statements)
         {
@@ -142,8 +145,10 @@ public:
             catch (const FabError& e) { g_diags.push_back(e); }
         }
 
+        raii_pop_scope(context);
         context.variables = saveVar;
         context.var_types = save_var_types;
         context.const_vars = saveConst;
+        context.var_owned = save_owned;
     }
 };

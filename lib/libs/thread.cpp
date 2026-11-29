@@ -22,11 +22,13 @@ typedef void* (*FabFn)(void*);
 typedef volatile long fab_atomic;
 static inline int a_load(fab_atomic* p)           { return (int)_InterlockedOr(p, 0); }
 static inline void a_store(fab_atomic* p, int v)  { _InterlockedExchange(p, v); }
+static inline int a_exchange(fab_atomic* p, int v){ return (int)_InterlockedExchange(p, v); }
 static inline int a_fetch_sub(fab_atomic* p, int v) { return (int)_InterlockedExchangeAdd(p, -v); }
 #else
 typedef volatile int fab_atomic;
 static inline int a_load(fab_atomic* p)           { return __atomic_load_n(p, __ATOMIC_SEQ_CST); }
 static inline void a_store(fab_atomic* p, int v)  { __atomic_store_n(p, v, __ATOMIC_SEQ_CST); }
+static inline int a_exchange(fab_atomic* p, int v){ return __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST); }
 static inline int a_fetch_sub(fab_atomic* p, int v) { return __atomic_fetch_sub(p, v, __ATOMIC_SEQ_CST); }
 #endif
 
@@ -36,7 +38,7 @@ struct FabThread
     const char*  ret_type;
     fab_atomic   refs;
     fab_atomic   done;
-    bool         joined;
+    fab_atomic   joined;
 #ifdef _WIN32
     HANDLE    h;
 #else
@@ -60,15 +62,15 @@ static void release(FabThread* t)
     free(t);
 }
 
-static void join_once(FabThread* t)
+static bool join_once(FabThread* t)
 {
-    if (t->joined) return;
-    t->joined = true;
+    if (a_exchange(&t->joined, 1) != 0) return false;
 #ifdef _WIN32
     WaitForSingleObject(t->h, INFINITE);
 #else
     pthread_join(t->t, nullptr);
 #endif
+    return true;
 }
 
 extern "C" void* fab_thread_new(const char* ret_type)
@@ -98,6 +100,7 @@ extern "C" void* fab_thread_start(void* h, FabFn fn, void* env)
     auto* t = (FabThread*)h;
     if (!t) { free(env); return nullptr; }
     auto* b = (Boot*)malloc(sizeof(Boot));
+    if (!b) { free(env); free(t); return nullptr; }
     b->fn = fn; b->env = env;
     t->h = CreateThread(nullptr, 0, boot, b, 0, nullptr);
     if (!t->h) { free(b); free(env); free(t); return nullptr; }
@@ -132,9 +135,8 @@ extern "C" void* fab_thread_await(void* h, const char* want)
 extern "C" bool fab_thread_join(void* h)
 {
     auto* t = (FabThread*)h;
-    if (!t || t->joined) return false;
-    join_once(t);
-    return true;
+    if (!t) return false;
+    return join_once(t);
 }
 
 extern "C" bool fab_thread_is_running(void* h)
@@ -148,7 +150,7 @@ extern "C" void fab_thread_free(void* h)
     auto* t = (FabThread*)h;
     if (!t) return;
 #ifndef _WIN32
-    if (!t->joined) pthread_detach(t->t);
+    if (a_exchange(&t->joined, 1) == 0) pthread_detach(t->t);
 #endif
     release(t);
 }
@@ -156,15 +158,15 @@ extern "C" void fab_thread_free(void* h)
 #ifdef _WIN32
 extern "C" long long fab_thread_self() { return GetCurrentThreadId(); }
 
-extern "C" void* fab_mutex_new() { auto* m = (CRITICAL_SECTION*)malloc(sizeof(CRITICAL_SECTION)); InitializeCriticalSection(m); return m; }
+extern "C" void* fab_mutex_new() { auto* m = (CRITICAL_SECTION*)malloc(sizeof(CRITICAL_SECTION)); if (!m) return nullptr; InitializeCriticalSection(m); return m; }
 extern "C" void  fab_mutex_lock(void* m)   { if (m) EnterCriticalSection((CRITICAL_SECTION*)m); }
 extern "C" void  fab_mutex_unlock(void* m) { if (m) LeaveCriticalSection((CRITICAL_SECTION*)m); }
-extern "C" bool  fab_mutex_try_lock(void* m) { return m && TryEnterCriticalSection((CRITICAL_SECTION*)m) == 0; }
+extern "C" bool  fab_mutex_try_lock(void* m) { return m && TryEnterCriticalSection((CRITICAL_SECTION*)m) != 0; }
 extern "C" void  fab_mutex_free(void* m) { if (m) { DeleteCriticalSection((CRITICAL_SECTION*)m); free(m); } }
 #else
 extern "C" long long fab_thread_self() { return (long long)pthread_self(); }
 
-extern "C" void* fab_mutex_new() { auto* m = (pthread_mutex_t*)malloc(sizeof(pthread_mutex_t)); pthread_mutex_init(m, nullptr); return m; }
+extern "C" void* fab_mutex_new() { auto* m = (pthread_mutex_t*)malloc(sizeof(pthread_mutex_t)); if (!m) return nullptr; pthread_mutex_init(m, nullptr); return m; }
 extern "C" void  fab_mutex_lock(void* m)   { if (m) pthread_mutex_lock((pthread_mutex_t*)m); }
 extern "C" void  fab_mutex_unlock(void* m) { if (m) pthread_mutex_unlock((pthread_mutex_t*)m); }
 extern "C" bool  fab_mutex_try_lock(void* m) { return m && pthread_mutex_trylock((pthread_mutex_t*)m) == 0; }

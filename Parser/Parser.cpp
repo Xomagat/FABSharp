@@ -659,8 +659,8 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
             MethodDecl d{fn->get_type(), fn->get_name(), fn->get_arg_types(),
                          fn->get_arg_names(), fn->get_body(), is_public};
             d.is_static = st;
-            d.is_static = st;
             d.defaults = fn->get_defaults();
+            d.has_try  = fn->get_has_try();
             cls->add_method(std::move(d));
             continue;
         }
@@ -674,7 +674,9 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
                 throw std::runtime_error("Destructor name must match class name!");
             consume(token_type::LPARENT);
             consume(token_type::RPARENT);
-            cls->set_dtor(block());
+            saw_try = false;
+            auto db = block();
+            cls->set_dtor(std::move(db), saw_try);
             continue;
         }
 
@@ -715,10 +717,12 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
                 }
             }
 
+            saw_try = false;
             std::shared_ptr<Statement> body = block();
             MethodDecl d{"void", "new", at, an, body, true};
             d.defaults  = std::move(ad);
             d.base_args = std::move(base_args);
+            d.has_try   = saw_try;
             cls->set_ctor(std::move(d));
             continue;
         }

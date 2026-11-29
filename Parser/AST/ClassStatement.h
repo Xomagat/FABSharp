@@ -15,9 +15,9 @@ struct MethodDecl
     std::shared_ptr<Statement> body;
     bool is_public;
     std::vector<std::shared_ptr<Expression>> base_args;
-    bool is_static;
+    bool is_static = false;
     std::vector<std::shared_ptr<Expression>> defaults;
-    bool has_try;
+    bool has_try = false;
 };
 
 class DtorBody : public Statement
@@ -119,6 +119,7 @@ class ClassDefineStatement : public Statement
     std::string name;
     std::string parent;
     std::shared_ptr<Statement> dtor_body;
+    bool dtor_has_try = false;
     std::vector<FieldInfo> fields;
     std::vector<MethodDecl> methods;
     std::optional<MethodDecl> ctor;
@@ -127,9 +128,7 @@ class ClassDefineStatement : public Statement
 public:
     explicit ClassDefineStatement(std::string name, std::string parent = "", bool st = false)
         : name(std::move(name)), parent(std::move(parent)), is_struct_(st) {}
-    explicit ClassDefineStatement(std::string name, std::string parent = "")
-    : name(std::move(name)), parent(std::move(parent)) {}
-    void set_dtor(std::shared_ptr<Statement> b) { dtor_body = std::move(b); }
+    void set_dtor(std::shared_ptr<Statement> b, bool ht = false) { dtor_body = std::move(b); dtor_has_try = ht; }
     void add_field(FieldInfo f)   { fields.push_back(std::move(f)); }
     void add_method(MethodDecl m) { methods.push_back(std::move(m)); }
     void set_ctor(MethodDecl m)   { ctor = std::move(m); }
@@ -220,7 +219,6 @@ public:
             }
             else { slot = (int)ci.vslots.size(); ci.vslots.push_back(fn); }
 
-            ci.statics[key] = {fn, m.ret, m.arg_types, m.is_public, -1, true,  m.arg_names, m.defaults};
             ci.methods[key] = {fn, m.ret, m.arg_types, m.is_public, slot, false, m.arg_names, m.defaults};
         }
 
@@ -241,16 +239,16 @@ public:
         if (ctor)
         {
             CtorBody cb(ctor->body, parent, ctor->base_args);
-            emit_function_body(ctx, ci.ctor, name, ctor->arg_names, ctor->arg_types, "void", cb);
+            emit_function_body(ctx, ci.ctor, name, ctor->arg_names, ctor->arg_types, "void", cb, false, ctor->has_try);
         }
         DtorBody db(dtor_body, name, parent);
-        emit_function_body(ctx, ci.dtor, name, {}, {}, "void", db);
+        emit_function_body(ctx, ci.dtor, name, {}, {}, "void", db, false, dtor_has_try);
 
         for (auto& m : methods)
         {
             auto key = mangle_name(m.name, m.arg_types);
             auto& mi = m.is_static ? ci.statics.at(key) : ci.methods.at(key);
-            emit_function_body(ctx, mi.fn, name, m.arg_names, m.arg_types, m.ret, *m.body, m.is_static);
+            emit_function_body(ctx, mi.fn, name, m.arg_names, m.arg_types, m.ret, *m.body, m.is_static, m.has_try);
         }
     }
 };
@@ -370,6 +368,7 @@ public:
 
         llvm::Value* v = value->is_null_literal() ? llvm::Constant::getNullValue(lt)
                                                   : value->codegen_expected(ctx, ft);
+        raii_release_expr(ctx, *value);
         ctx.builder.CreateStore(coerceToType(v, lt, ctx.builder), ptr);
     }
 };
@@ -387,41 +386,23 @@ public:
 
         llvm::Value* slot = nullptr;
         std::string type;
+        bool is_local = false;
         auto it = ctx.variables.find(name);
-        if (it != ctx.variables.end()) { slot = it->second; type = ctx.var_types[name]; }
-        else slot = emit_this_field_ptr(ctx, name, type);
+        if (it != ctx.variables.end()) { slot = it->second; type = ctx.var_types[name]; is_local = true; }
+        else if (auto* fp = emit_this_field_ptr(ctx, name, type)) { slot = fp; }
+        else if (auto* g = find_global(ctx, name)) { slot = g->gv; type = g->type; }
         if (!slot) throw std::runtime_error("Variable {" + name + "} not found!");
         if (is_struct(type)) throw std::runtime_error("Struct is a value type, 'delete' is not needed");
-
-        llvm::Value* v = b.CreateLoad(b.getPtrTy(), slot);
-
-        if (is_container(type))
-            emit_free_container(ctx, v, type);
-        else if (is_lib_type(type))
-            emit_free_lib(ctx, v, type);
-        else if (is_class(type))
-        {
-            llvm::Function* fn = b.GetInsertBlock()->getParent();
-            auto* body = llvm::BasicBlock::Create(ctx.context, "del.body", fn);
-            auto* done = llvm::BasicBlock::Create(ctx.context, "del.done", fn);
-
-            b.CreateCondBr(b.CreateIsNull(v), done, body);
-
-            b.SetInsertPoint(body);
-            llvm::Value* vptr = b.CreateLoad(b.getPtrTy(), v);
-            llvm::Value* dfn  = b.CreateLoad(b.getPtrTy(), vptr);
-            auto* fty = llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false);
-            b.CreateCall(fty, dfn, {v});
-            b.CreateCall(ctx.module.getOrInsertFunction("free", fty), {v});
-            b.CreateBr(done);
-
-            b.SetInsertPoint(done);
-        }
-        else if (auto* g = find_global(ctx, name)) { slot = g->gv; type = g->type; }
-        else
+        if (!is_container(type) && !is_lib_type(type) && !is_class(type))
             throw std::runtime_error("Cannot delete a value of type '" + type + "'!");
 
-        b.CreateStore(llvm::Constant::getNullValue(b.getPtrTy()), slot);
+        bool vol = is_local && (ctx.volatile_locals || !ctx.try_collectors.empty());
+        auto* v = b.CreateLoad(b.getPtrTy(), slot);
+        if (vol) v->setVolatile(true);
+
+        if (is_local) raii_release_var(ctx, name);
+        b.CreateStore(llvm::Constant::getNullValue(b.getPtrTy()), slot)->setVolatile(vol);
+        emit_destroy_value(ctx, v, type);
     }
 };
 

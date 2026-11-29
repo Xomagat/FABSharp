@@ -73,6 +73,8 @@ public:
         return v;
     }
 
+    std::string var_name() const override { return name; }
+
     std::string to_str() const override
     {
         return name;

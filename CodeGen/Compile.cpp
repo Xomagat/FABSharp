@@ -32,6 +32,8 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
         builder.CreateCall(module.getOrInsertFunction("fab_out_init",
             llvm::FunctionType::get(builder.getVoidTy(), {}, false)));
 
+        raii_push_scope(ctx);
+
         for (auto& stmt : statements)
         {
             try
@@ -45,6 +47,7 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
 
         if (!g_diags.empty()) return;
 
+        raii_pop_scope(ctx);
         builder.CreateRet(builder.getInt32(0));
     }
     else

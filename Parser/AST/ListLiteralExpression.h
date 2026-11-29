@@ -34,6 +34,7 @@ public:
                 throw std::runtime_error("null inside a list literal needs a type context: list<T> x = [...];");
 
             llvm::Value* v = item->codegen(ctx);
+            raii_release_expr(ctx, *item);
             vals.push_back(v);
 
             std::string t = type_of(ctx, v);
@@ -68,6 +69,7 @@ public:
             llvm::Value* v = item->is_null_literal()
                 ? llvm::Constant::getNullValue(type_to_llvm(elem, ctx.builder))
                 : item->codegen_expected(ctx, elem);
+            raii_release_expr(ctx, *item);
             emit_list_addend(ctx, expected, list, v);
         }
         return list;

@@ -19,8 +19,6 @@
 #include <sys/stat.h>
 #endif
 
-extern "C" int __chkstk = 0;
-
 extern "C" void* fab_list_new_string();
 extern "C" void  fab_list_addend_string(void* l, const char* v);
 
@@ -94,9 +92,17 @@ extern "C" char* fab_system_output(const char* cmd)
 #endif
     if (!p) return dup_n("", 0);
 
+    auto close_pipe = [&]() {
+#ifdef _WIN32
+        _pclose(p);
+#else
+        pclose(p);
+#endif
+    };
+
     size_t cap = 256, len = 0;
     char* buf = (char*)malloc(cap);
-    if (!buf) return dup_n("", 0);
+    if (!buf) { close_pipe(); return dup_n("", 0); }
 
     for (;;)
     {
@@ -104,7 +110,7 @@ extern "C" char* fab_system_output(const char* cmd)
         {
             cap *= 2;
             char* nb = (char*)realloc(buf, cap);
-            if (!nb) { free(buf); return dup_n("", 0); }
+            if (!nb) { free(buf); close_pipe(); return dup_n("", 0); }
             buf = nb;
         }
         size_t n = fread(buf + len, 1, cap - len - 1, p);
@@ -112,11 +118,7 @@ extern "C" char* fab_system_output(const char* cmd)
         len += n;
     }
     buf[len] = '\0';
-#ifdef _WIN32
-    _pclose(p);
-#else
-    pclose(p);
-#endif
+    close_pipe();
     return buf;
 }
 

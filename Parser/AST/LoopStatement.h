@@ -35,9 +35,12 @@ public:
         context.builder.CreateCondBr(condVal, bodyBB, endBB);
 
         context.builder.SetInsertPoint(bodyBB);
-        context.loop_stack.push_back({condBB, endBB});
+        size_t body_scope = context.scopes.size();
+        raii_push_scope(context);
+        context.loop_stack.push_back({condBB, endBB, context.try_stack.size(), body_scope});
         while_statement->codegen(context);
         context.loop_stack.pop_back();
+        raii_pop_scope(context);
 
         if (!context.builder.GetInsertBlock()->getTerminator())
             context.builder.CreateBr(condBB);
@@ -66,9 +69,12 @@ public:
         context.builder.CreateBr(bodyBB);
 
         context.builder.SetInsertPoint(bodyBB);
-        context.loop_stack.push_back({condBB, endBB});
+        size_t body_scope = context.scopes.size();
+        raii_push_scope(context);
+        context.loop_stack.push_back({condBB, endBB, context.try_stack.size(), body_scope});
         while_statement->codegen(context);
         context.loop_stack.pop_back();
+        raii_pop_scope(context);
 
         if (!context.builder.GetInsertBlock()->getTerminator())
             context.builder.CreateBr(condBB);
@@ -100,6 +106,12 @@ public:
 
     void codegen(CodegenContext& context) const override
     {
+        auto save_vars  = context.variables;
+        auto save_types = context.var_types;
+        auto save_const = context.const_vars;
+        auto save_owned = context.var_owned;
+        raii_push_scope(context);
+
         if (initialization)
             initialization->codegen(context);
 
@@ -124,9 +136,12 @@ public:
             context.builder.CreateBr(bodyBB);
 
         context.builder.SetInsertPoint(bodyBB);
-        context.loop_stack.push_back({incrBB, endBB});
+        size_t body_scope = context.scopes.size();
+        raii_push_scope(context);
+        context.loop_stack.push_back({incrBB, endBB, context.try_stack.size(), body_scope});
         for_statement->codegen(context);
         context.loop_stack.pop_back();
+        raii_pop_scope(context);
 
         if (!context.builder.GetInsertBlock()->getTerminator())
             context.builder.CreateBr(incrBB);
@@ -137,6 +152,11 @@ public:
         context.builder.CreateBr(condBB);
 
         context.builder.SetInsertPoint(endBB);
+        raii_pop_scope(context);
+        context.variables  = save_vars;
+        context.var_types  = save_types;
+        context.const_vars = save_const;
+        context.var_owned  = save_owned;
     }
 };
 
@@ -199,14 +219,27 @@ public:
             str_len = b.CreateSExt(FunctionalExpression::emit_stdlib_call(ctx, li, {coll}), i64);
         }
 
+        raii_push_scope(ctx);
+        if (!is_str && ctx.owned_values.contains(coll))
+        {
+            bool vol = ctx.volatile_locals || !ctx.try_collectors.empty();
+            auto* cslot = raii_entry_init(ctx, b.getPtrTy(), "foreach.coll", llvm::ConstantPointerNull::get(b.getPtrTy()));
+            auto* cown  = raii_entry_init(ctx, b.getInt1Ty(), "foreach.own", b.getFalse());
+            b.CreateStore(coll, cslot)->setVolatile(vol);
+            b.CreateStore(b.getTrue(), cown)->setVolatile(vol);
+            raii_register(ctx, cslot, cown, ct);
+        }
+
         auto save_vars  = ctx.variables;
         auto save_types = ctx.var_types;
         auto save_const = ctx.const_vars;
+        auto save_owned = ctx.var_owned;
 
         llvm::AllocaInst* var = entry_alloca(b, vlt, name);
         ctx.variables[name] = var;
         ctx.var_types[name] = vt;
         ctx.const_vars.erase(name);
+        ctx.var_owned.erase(name);
 
         llvm::Function* fn = b.GetInsertBlock()->getParent();
         auto* condBB = llvm::BasicBlock::Create(ctx.context, "feach.cond", fn);
@@ -237,9 +270,12 @@ public:
         ctx.value_types[v] = elem;
         b.CreateStore(coerceToType(v, vlt, b), var);
 
-        ctx.loop_stack.push_back({incrBB, endBB});
+        size_t body_scope = ctx.scopes.size();
+        raii_push_scope(ctx);
+        ctx.loop_stack.push_back({incrBB, endBB, ctx.try_stack.size(), body_scope});
         body->codegen(ctx);
         ctx.loop_stack.pop_back();
+        raii_pop_scope(ctx);
 
         if (!b.GetInsertBlock()->getTerminator())
             b.CreateBr(incrBB);
@@ -249,9 +285,11 @@ public:
         b.CreateBr(condBB);
 
         b.SetInsertPoint(endBB);
+        raii_pop_scope(ctx);
 
         ctx.variables  = save_vars;
         ctx.var_types  = save_types;
         ctx.const_vars = save_const;
+        ctx.var_owned  = save_owned;
     }
 };

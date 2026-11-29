@@ -24,7 +24,7 @@ date_parse       fab_date_parse        date : string
 date_from_days   fab_date_from_days    date : long
 date_valid       fab_date_valid        bool : int, int, int
 time_new         fab_time_new          time : int, int, int
-time_new         fab_time_new          time :
+time_new         fab_time_now          time :
 time_now         fab_time_now          time :
 time_parse       fab_time_parse        time : string
 time_from_seconds fab_time_from_seconds time : int

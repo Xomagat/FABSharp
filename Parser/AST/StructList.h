@@ -65,7 +65,7 @@ inline llvm::Value* emit_struct_list_method(CodegenContext& ctx, llvm::Value* li
         ctx.value_types[v] = elem;
         return v;
     };
-    auto list_result = [&](llvm::Value* r) { ctx.value_types[r] = list_type; return r; };
+    auto list_result = [&](llvm::Value* r) { ctx.value_types[r] = list_type; ctx.owned_values.insert(r); return r; };
 
     if (name == "addend") { argc(1); return call("fab_slist_addend", V, {P, P, I}, {list, in_elem(a[0]), esz}); }
     if (name == "add")    { argc(1); return call("fab_slist_add",    V, {P, P, I}, {list, in_elem(a[0]), esz}); }
@@ -172,7 +172,7 @@ inline llvm::Value* emit_struct_dict_method(CodegenContext& ctx, llvm::Value* di
         ctx.value_types[v] = vt;
         return v;
     };
-    auto tagged = [&](llvm::Value* r, const std::string& t) -> llvm::Value* { ctx.value_types[r] = t; return r; };
+    auto tagged = [&](llvm::Value* r, const std::string& t) -> llvm::Value* { ctx.value_types[r] = t; ctx.owned_values.insert(r); return r; };
 
     if (name == "set")      { argc(2); return call("fab_sdict_set" + sfx, V, {P, KT, P, I}, {dict, key(a[0]), in_val(a[1]), vsz}); }
     if (name == "get")      { argc(1); return read("fab_sdict_get" + sfx, {P, KT}, {dict, key(a[0])}); }

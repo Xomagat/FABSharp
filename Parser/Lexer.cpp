@@ -76,7 +76,7 @@ std::vector<Token> Lexer::tokenize()
         size_t before = tokens.size();
         int s = pos, sl = line, sc = pos - line_start + 1;
 
-        if (isdigit(current))
+        if (isdigit((unsigned char)current))
         {
             tokenize_number();
         }
@@ -90,7 +90,7 @@ std::vector<Token> Lexer::tokenize()
                 int temp_line = line;
                 int temp_line_start = line_start;
 
-                while (temp_pos < length && isspace(code[temp_pos]))
+                while (temp_pos < length && isspace((unsigned char)code[temp_pos]))
                 {
                     if (code[temp_pos] == '\n') {
                         temp_line++;
@@ -155,7 +155,7 @@ void Lexer::tokenize_word()
 
     while (true)
     {
-        if (!isalnum(current) && current != '_')
+        if (!isalnum((unsigned char)current) && current != '_')
             break;
         buffer.push_back(current);
         current = next();
@@ -449,17 +449,17 @@ void Lexer::tokenize_number()
     {
         if (current == '_')
         {
-            if (!isdigit(peek(1))) break;
+            if (!isdigit((unsigned char)peek(1))) break;
             current = next();
             continue;
         }
         if (current == '.')
         {
-            if (!isdigit(peek(1))) break;
+            if (!isdigit((unsigned char)peek(1))) break;
             if (is_float)
             {
                 int ec = pos - line_start + 1;
-                while (isdigit(peek(0)) || peek(0) == '.' || peek(0) == '_') next();
+                while (isdigit((unsigned char)peek(0)) || peek(0) == '.' || peek(0) == '_') next();
 
                 g_diags.push_back(FabError("Incorrect notation of a real number!",
                                            {file, line, sc, pos - s}));
@@ -468,7 +468,7 @@ void Lexer::tokenize_number()
             }
             is_float = true;
         }
-        else if (!isdigit(current))
+        else if (!isdigit((unsigned char)current))
             break;
 
         buffer.push_back(current);
@@ -476,12 +476,12 @@ void Lexer::tokenize_number()
     }
 
     if ((current == 'e' || current == 'E') &&
-        (isdigit(peek(1)) || ((peek(1) == '+' || peek(1) == '-') && isdigit(peek(2)))))
+        (isdigit((unsigned char)peek(1)) || ((peek(1) == '+' || peek(1) == '-') && isdigit((unsigned char)peek(2)))))
     {
         buffer.push_back('e');
         current = next();
         if (current == '+' || current == '-') { buffer.push_back(current); current = next(); }
-        while (isdigit(current)) { buffer.push_back(current); current = next(); }
+        while (isdigit((unsigned char)current)) { buffer.push_back(current); current = next(); }
     }
 
     char sf = current;

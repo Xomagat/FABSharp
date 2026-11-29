@@ -6,14 +6,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <locale.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #endif
-
-#include "../types/string.cpp"
 
 static char* dup_n(const char* s, size_t n)
 {
@@ -104,8 +103,11 @@ extern "C" bool fab_set_encoding(const char* s)
 {
     if (!s || !*s) return false;
 
-    char* upper_s = fab_to_upper(s);
-    if (!upper_s) return false;
+    char upper_s[64];
+    size_t i = 0;
+    for (; s[i] && i + 1 < sizeof upper_s; ++i)
+        upper_s[i] = (char)toupper((unsigned char)s[i]);
+    upper_s[i] = '\0';
 
     bool ok = false;
 
@@ -130,6 +132,5 @@ extern "C" bool fab_set_encoding(const char* s)
     ok = (setlocale(LC_ALL, s) != nullptr);
 #endif
 
-    free(upper_s);
     return ok;
 }

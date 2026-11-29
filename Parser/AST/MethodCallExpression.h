@@ -117,7 +117,7 @@ private:
             bool is_list = recv_type.starts_with("list<");
             std::unordered_map<std::string, std::string> subst;
             std::string suffix;
-            if (is_list) { subst = {{"T", list_elem(recv_type)}}; suffix = "_" + list_elem(recv_type); }
+            if (is_list) { subst = {{"T", list_elem(recv_type)}}; suffix = "_" + list_sym(list_elem(recv_type)); }
             else { auto [k, v] = dict_kv(recv_type); subst = {{"K", k}, {"V", v}}; suffix = "_" + k + "_" + list_sym(v); }
 
             auto fix = [&](std::string& t) {
@@ -150,6 +150,9 @@ private:
                 t = lt->second.parent;
             }
         }
+        if ((recv_type.starts_with("list<") && (name == "addend" || name == "add" || name == "insert" || name == "set"))
+            || (recv_type.starts_with("dict<") && name == "set"))
+            for (auto& a : args) raii_release_expr(ctx, *a);
         return emit_named_call(ctx, args, names, cands, what);
     }
 
@@ -267,6 +270,10 @@ public:
             fix(info.return_type);
 
             emit_null_check(ctx, self, "Null reference: method '" + name + "'");
+
+            if ((is_list && (name == "addend" || name == "add" || name == "insert" || name == "set"))
+                || (!is_list && name == "set"))
+                for (auto& a : args) raii_release_expr(ctx, *a);
 
             return FunctionalExpression::emit_stdlib_call(ctx, info, vals);
         }

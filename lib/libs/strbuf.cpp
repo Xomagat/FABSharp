@@ -28,10 +28,15 @@ extern "C" void* fab_sb_new()
 
 static bool sb_reserve(FabSb* s, size_t add)
 {
+    if (add > (size_t)-1 - s->len - 1) return false;
     size_t need = s->len + add + 1;
     if (need <= s->cap) return true;
-    size_t c = s->cap;
-    while (c < need) c *= 2;
+    size_t c = s->cap ? s->cap : 64;
+    while (c < need)
+    {
+        if (c > ((size_t)-1) / 2) { c = need; break; }
+        c *= 2;
+    }
     char* nd = (char*)realloc(s->d, c);
     if (!nd) return false;
     s->d = nd; s->cap = c;

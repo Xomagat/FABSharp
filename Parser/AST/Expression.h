@@ -29,6 +29,8 @@ public:
 
     virtual bool is_null_literal() const { return false; }
 
+    virtual std::string var_name() const { return ""; }
+
     virtual std::string to_str() const = 0;
 
     llvm::Value* gen(CodegenContext& c) const

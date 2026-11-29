@@ -22,6 +22,7 @@ inline std::filesystem::path get_executable_dir()
 }
 #else
 #include <unistd.h>
+#include <sys/wait.h>
 inline std::filesystem::path get_executable_dir()
 {
     char buffer[4096];
@@ -31,6 +32,58 @@ inline std::filesystem::path get_executable_dir()
     return std::filesystem::path(buffer).parent_path();
 }
 #endif
+
+static int run_process(const std::vector<std::string>& args)
+{
+    if (args.empty()) return -1;
+#ifdef _WIN32
+    std::string cmdline;
+    for (size_t i = 0; i < args.size(); ++i)
+    {
+        if (i) cmdline += ' ';
+        const std::string& a = args[i];
+        bool need_q = a.empty() || a.find_first_of(" \t\"") != std::string::npos;
+        if (!need_q) { cmdline += a; continue; }
+        cmdline += '"';
+        size_t bs = 0;
+        for (char c : a)
+        {
+            if (c == '\\') { ++bs; }
+            else if (c == '"') { cmdline.append(bs * 2 + 1, '\\'); cmdline += '"'; bs = 0; }
+            else { cmdline.append(bs, '\\'); bs = 0; cmdline += c; }
+        }
+        cmdline.append(bs * 2, '\\');
+        cmdline += '"';
+    }
+    STARTUPINFOA si{}; si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessA(nullptr, cmdline.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi))
+        return -1;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return (int)code;
+#else
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0)
+    {
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+        argv.push_back(nullptr);
+        execv(argv[0], argv.data());
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) return -1;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return 1;
+#endif
+}
 
 // App Settings
 #define VERSION "0.5"
@@ -196,7 +249,7 @@ int main(int argc, char** argv)
 
         auto exe = get_executable_dir();
         auto tl  = exe / "tools";
-        auto q   = [](const fs::path& p) { return "\"" + p.string() + "\""; };
+        std::vector<std::string> link_args;
 
 #ifndef _WIN32
         auto glib = tl / "glibc";
@@ -206,44 +259,51 @@ int main(int argc, char** argv)
         {
             auto n = e.path().filename().string();
             if (n.starts_with("libm") && n.ends_with(".a"))
-                libm_files.push_back(q(e.path()));
+                libm_files.push_back(e.path().string());
         }
         std::sort(libm_files.begin(), libm_files.end());
         if (libm_files.empty())
             throw std::runtime_error("libm*.a not found in tools/glibc! Install glibc-static.");
 
-        std::string libm_args;
-        for (auto& f : libm_files) libm_args += f + " ";
-
-        std::string cmd =
-            q(tl / "ld.lld") + " -static "
-            + q(glib / "crt1.o") + " " + q(glib / "crti.o") + " "
-            + q(objFile) + " "
-            + "--start-group "
-            + q(exe / "lib" / "libfabstd.a") + " "
-            + libm_args
-            + q(glib / "libc.a") + " " + q(glib / "libgcc.a") + " " + q(glib / "libgcc_eh.a") + " "
-            + "--end-group "
-            + q(glib / "crtn.o") + " "
-            + "-o " + q(exeFile);
+        link_args = {
+            (tl / "ld.lld").string(), "-static",
+            (glib / "crt1.o").string(), (glib / "crti.o").string(),
+            objFile,
+            "--start-group",
+            (exe / "lib" / "libfabstd.a").string(),
+        };
+        for (auto& f : libm_files) link_args.push_back(f);
+        link_args.push_back((glib / "libc.a").string());
+        link_args.push_back((glib / "libgcc.a").string());
+        link_args.push_back((glib / "libgcc_eh.a").string());
+        link_args.push_back("--end-group");
+        link_args.push_back((glib / "crtn.o").string());
+        link_args.push_back("-o");
+        link_args.push_back(exeFile);
 #else
-        system(reinterpret_cast<char const *>((tl / "vcvars64.bat").c_str()));
-
-        std::string cmd = "\"\"" + (tl / "lld-link.exe").string() + "\" "
-                          "\"" + (tl / "crt" / "crt2.o").string() + "\" "
-                          "\"" + (tl / "crt" / "crtbegin.o").string() + "\" "
-                          "\"" + objFile + "\" "
-                          "\"" + (tl / "crt" / "crtend.o").string() + "\" "
-                          "/out:\"" + exeFile + "\""
-                          " /subsystem:console /entry:mainCRTStartup "
-                          "/LIBPATH:\"" + (tl / "libs").string() + "\" "
-                          "libmingw32.a libmingwex.a libmsvcrt.a libkernel32.a libgcc.a "
-                          "/LIBPATH:\"" + (exe / "lib").string() + "\" "
-                          "fabstd.lib\"";
+        link_args = {
+            (tl / "lld-link.exe").string(),
+            (tl / "crt" / "crt2.o").string(),
+            (tl / "crt" / "crtbegin.o").string(),
+            objFile,
+            (tl / "crt" / "crtend.o").string(),
+            "/out:" + exeFile,
+            "/subsystem:console",
+            "/entry:mainCRTStartup",
+            "/LIBPATH:" + (tl / "libs").string(),
+            "libmingw32.a", "libmingwex.a", "libmsvcrt.a", "libkernel32.a", "libgcc.a",
+            "/LIBPATH:" + (exe / "lib").string(),
+            "fabstd.lib",
+        };
 #endif
 
-        if (o.verbose) std::cout << "[fab] linking: " << cmd << "\n";
-        int code = system(cmd.c_str());
+        if (o.verbose)
+        {
+            std::cout << "[fab] linking:";
+            for (auto& a : link_args) std::cout << ' ' << a;
+            std::cout << "\n";
+        }
+        int code = run_process(link_args);
         if (code != 0)
             throw std::runtime_error("Link failed! Exit code: " + std::to_string(code));
 
@@ -253,9 +313,9 @@ int main(int argc, char** argv)
 
         if (o.run)
         {
-            std::string run_cmd = "\"" + fs::absolute(exeFile).string() + "\"";
-            if (o.verbose) std::cout << "[fab] running " << run_cmd << "\n";
-            int r = system(run_cmd.c_str());
+            std::string run_path = fs::absolute(exeFile).string();
+            if (o.verbose) std::cout << "[fab] running " << run_path << "\n";
+            int r = run_process({run_path});
             std::cout << "\n[fab] program exited with code " << r << std::endl;
             return 0;
         }
