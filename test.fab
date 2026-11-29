@@ -1,7 +1,4 @@
-use console;
-
 define main() -> int
 {
-    set_encoding("utf-8");
-    writeln "Привет, мир!";
+    writeln "!".length();
 }

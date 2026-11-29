@@ -227,6 +227,8 @@ int main(int argc, char** argv)
             + q(glib / "crtn.o") + " "
             + "-o " + q(exeFile);
 #else
+        system(reinterpret_cast<char const *>((tl / "vcvars64.bat").c_str()));
+
         std::string cmd = "\"\"" + (tl / "lld-link.exe").string() + "\" "
                           "\"" + (tl / "crt" / "crt2.o").string() + "\" "
                           "\"" + (tl / "crt" / "crtbegin.o").string() + "\" "

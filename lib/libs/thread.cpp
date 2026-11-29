@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <atomic>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -18,13 +17,26 @@
 
 typedef void* (*FabFn)(void*);
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+typedef volatile long fab_atomic;
+static inline int a_load(fab_atomic* p)           { return (int)_InterlockedOr(p, 0); }
+static inline void a_store(fab_atomic* p, int v)  { _InterlockedExchange(p, v); }
+static inline int a_fetch_sub(fab_atomic* p, int v) { return (int)_InterlockedExchangeAdd(p, -v); }
+#else
+typedef volatile int fab_atomic;
+static inline int a_load(fab_atomic* p)           { return __atomic_load_n(p, __ATOMIC_SEQ_CST); }
+static inline void a_store(fab_atomic* p, int v)  { __atomic_store_n(p, v, __ATOMIC_SEQ_CST); }
+static inline int a_fetch_sub(fab_atomic* p, int v) { return __atomic_fetch_sub(p, v, __ATOMIC_SEQ_CST); }
+#endif
+
 struct FabThread
 {
     alignas(16) unsigned char result[16];
-    const char*      ret_type;
-    std::atomic<int> refs;
-    std::atomic<int> done;
-    bool             joined;
+    const char*  ret_type;
+    fab_atomic   refs;
+    fab_atomic   done;
+    bool         joined;
 #ifdef _WIN32
     HANDLE    h;
 #else
@@ -41,7 +53,7 @@ static void thread_fail(const char* msg)
 
 static void release(FabThread* t)
 {
-    if (t->refs.fetch_sub(1) != 1) return;
+    if (a_fetch_sub(&t->refs, 1) != 1) return;
 #ifdef _WIN32
     if (t->h) CloseHandle(t->h);
 #endif
@@ -64,7 +76,7 @@ extern "C" void* fab_thread_new(const char* ret_type)
     auto* t = (FabThread*)calloc(1, sizeof(FabThread));
     if (!t) return nullptr;
     t->ret_type = ret_type ? ret_type : "void";
-    t->refs.store(2);
+    a_store(&t->refs, 2);
     return t;
 }
 
@@ -73,7 +85,7 @@ extern "C" void* fab_thread_result(void* h) { return ((FabThread*)h)->result; }
 extern "C" void fab_thread_finish(void* h)
 {
     auto* t = (FabThread*)h;
-    t->done.store(1);
+    a_store(&t->done, 1);
     release(t);
 }
 
@@ -128,7 +140,7 @@ extern "C" bool fab_thread_join(void* h)
 extern "C" bool fab_thread_is_running(void* h)
 {
     auto* t = (FabThread*)h;
-    return t && t->done.load() == 0;
+    return t && a_load(&t->done) == 0;
 }
 
 extern "C" void fab_thread_free(void* h)
