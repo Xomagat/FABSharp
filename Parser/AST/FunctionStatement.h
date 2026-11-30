@@ -116,16 +116,33 @@ public:
         for (auto& arg_type : arg_types)
             param_types.push_back(type_to_llvm(arg_type, context.builder));
 
-        llvm::FunctionType* fn_type = llvm::FunctionType::get(
-            type_to_llvm(type, context.builder), param_types, false);
+        bool is_main = (name == "main");
 
-        auto linkage = (name == "main") ? llvm::Function::ExternalLinkage : llvm::Function::InternalLinkage;
-        llvm::Function* function = llvm::Function::Create(fn_type, linkage, name, context.module);
+        llvm::FunctionType* fn_type;
+        if (is_main)
+        {
+            fn_type = llvm::FunctionType::get(
+                context.builder.getInt32Ty(),
+                {context.builder.getInt32Ty(), context.builder.getPtrTy()},
+                false);
+        }
+        else
+        {
+            std::vector<llvm::Type*> param_types;
+            for (auto& arg_type : arg_types)
+                param_types.push_back(type_to_llvm(arg_type, context.builder));
+            fn_type = llvm::FunctionType::get(
+                type_to_llvm(type, context.builder), param_types, false);
+        }
+
+        llvm::Function* function = llvm::Function::Create(
+            fn_type,
+            is_main ? llvm::Function::ExternalLinkage : llvm::Function::InternalLinkage,
+            name, context.module);
         function->addFnAttr(llvm::Attribute::NoUnwind);
 
         context.functions[mangle_name(name, arg_types)] = function;
         context.func_ret[mangle_name(name, arg_types)]  = type;
-
         context.overloads[name].push_back({arg_types, arg_names, defs});
 
         size_t first_def = 0;
@@ -161,22 +178,65 @@ public:
         context.current_class = "";
         raii_push_scope(context);
 
-        int i = 0;
-        for (auto& arg : function->args())
+        if (is_main)
         {
-            arg.setName(arg_names[i]);
-            llvm::AllocaInst* alloc = entry_alloca(context.builder, param_types[i], arg_names[i]);
-            context.builder.CreateStore(&arg, alloc);
-            context.variables[arg_names[i]] = alloc;
-            context.var_types[arg_names[i]] = arg_types[i];
-            i++;
-        }
+            if (arg_names.size() == 1 && arg_types[0] == "list<string>")
+            {
+                auto* argc = function->getArg(0);
+                auto* argv = function->getArg(1);
 
-        if (name == "main")
+                llvm::Value* list = emit_list_new(context, "list<string>");
+
+                auto* loop_cond = llvm::BasicBlock::Create(context.context, "argv.cond", function);
+                auto* loop_body = llvm::BasicBlock::Create(context.context, "argv.body", function);
+                auto* loop_end  = llvm::BasicBlock::Create(context.context, "argv.end",  function);
+
+                auto* idx_alloca = entry_alloca(context.builder, context.builder.getInt32Ty(), "argv.idx");
+                context.builder.CreateStore(context.builder.getInt32(0), idx_alloca);
+                context.builder.CreateBr(loop_cond);
+
+                context.builder.SetInsertPoint(loop_cond);
+                auto* i = context.builder.CreateLoad(context.builder.getInt32Ty(), idx_alloca);
+                auto* cond = context.builder.CreateICmpSLT(i, argc);
+                context.builder.CreateCondBr(cond, loop_body, loop_end);
+
+                context.builder.SetInsertPoint(loop_body);
+                auto* argp = context.builder.CreateGEP(context.builder.getPtrTy(), argv, i);
+                auto* s = context.builder.CreateLoad(context.builder.getPtrTy(), argp);
+
+                auto addend_fn = context.module.getOrInsertFunction(
+                    "fab_list_addend_string",
+                    llvm::FunctionType::get(
+                        context.builder.getVoidTy(),
+                        {context.builder.getPtrTy(), context.builder.getPtrTy()},
+                        false));
+
+                context.builder.CreateCall(addend_fn, {list, s});
+
+                context.builder.CreateStore(
+                    context.builder.CreateAdd(i, context.builder.getInt32(1)), idx_alloca);
+                context.builder.CreateBr(loop_cond);
+
+                context.builder.SetInsertPoint(loop_end);
+
+                auto* a = entry_alloca(context.builder, type_to_llvm("list<string>", context.builder), arg_names[0]);
+                context.builder.CreateStore(list, a);
+                context.variables[arg_names[0]] = a;
+                context.var_types[arg_names[0]] = "list<string>";
+            }
+        }
+        else
         {
-            auto fn = context.module.getOrInsertFunction("fab_out_init",
-                llvm::FunctionType::get(context.builder.getVoidTy(), {}, false));
-            context.builder.CreateCall(fn);
+            int i = 0;
+            for (auto& arg : function->args())
+            {
+                arg.setName(arg_names[i]);
+                llvm::AllocaInst* alloc = entry_alloca(context.builder, param_types[i], arg_names[i]);
+                context.builder.CreateStore(&arg, alloc);
+                context.variables[arg_names[i]] = alloc;
+                context.var_types[arg_names[i]] = arg_types[i];
+                i++;
+            }
         }
 
         if (name == "main" && context.init_fn)
