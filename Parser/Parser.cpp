@@ -271,9 +271,15 @@ std::unique_ptr<Statement> Parser::statement_impl()
         }
         case token_type::DELETE_KW: {
             consume(token_type::DELETE_KW);
-            std::string name = consume(token_type::WORDS).get_text();
+            std::vector<std::string> dects;
+            while (get(0).get_type() != token_type::SEMI)
+            {
+                std::string name = consume(token_type::WORDS).get_text();
+                match(token_type::COMMA);
+                dects.push_back(name);
+            }
             if (!match(token_type::SEMI)) throw std::runtime_error("You miss the ;");
-            return std::make_unique<DeleteStatement>(name);
+            return std::make_unique<DeleteStatement>(dects);
         }
         case token_type::THROW: {
             consume(token_type::THROW);

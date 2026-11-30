@@ -1,7 +1,11 @@
+class o { public: o() {} }
+
 define main(list<string> args) -> int
 {
-    if args.length() == 1 return 0;
+    o obj1 = new o();
+    o obj2 = new o();
 
-    writeln args[1];
+    delete obj1, obj2;
+
     return 0;
 }

@@ -375,34 +375,37 @@ public:
 
 class DeleteStatement : public Statement
 {
-    std::string name;
+    std::vector<std::string> names;
 
 public:
-    explicit DeleteStatement(std::string n) : name(std::move(n)) {}
+    explicit DeleteStatement(std::vector<std::string> n) : names(std::move(n)) {}
 
     void codegen(CodegenContext& ctx) const override
     {
         auto& b = ctx.builder;
 
-        llvm::Value* slot = nullptr;
-        std::string type;
-        bool is_local = false;
-        auto it = ctx.variables.find(name);
-        if (it != ctx.variables.end()) { slot = it->second; type = ctx.var_types[name]; is_local = true; }
-        else if (auto* fp = emit_this_field_ptr(ctx, name, type)) { slot = fp; }
-        else if (auto* g = find_global(ctx, name)) { slot = g->gv; type = g->type; }
-        if (!slot) throw std::runtime_error("Variable {" + name + "} not found!");
-        if (is_struct(type)) throw std::runtime_error("Struct is a value type, 'delete' is not needed");
-        if (!is_container(type) && !is_lib_type(type) && !is_class(type))
-            throw std::runtime_error("Cannot delete a value of type '" + type + "'!");
+        for (auto name : names)
+        {
+            llvm::Value* slot = nullptr;
+            std::string type;
+            bool is_local = false;
+            auto it = ctx.variables.find(name);
+            if (it != ctx.variables.end()) { slot = it->second; type = ctx.var_types[name]; is_local = true; }
+            else if (auto* fp = emit_this_field_ptr(ctx, name, type)) { slot = fp; }
+            else if (auto* g = find_global(ctx, name)) { slot = g->gv; type = g->type; }
+            if (!slot) throw std::runtime_error("Variable {" + name + "} not found!");
+            if (is_struct(type)) throw std::runtime_error("Struct is a value type, 'delete' is not needed");
+            if (!is_container(type) && !is_lib_type(type) && !is_class(type))
+                throw std::runtime_error("Cannot delete a value of type '" + type + "'!");
 
-        bool vol = is_local && (ctx.volatile_locals || !ctx.try_collectors.empty());
-        auto* v = b.CreateLoad(b.getPtrTy(), slot);
-        if (vol) v->setVolatile(true);
+            bool vol = is_local && (ctx.volatile_locals || !ctx.try_collectors.empty());
+            auto* v = b.CreateLoad(b.getPtrTy(), slot);
+            if (vol) v->setVolatile(true);
 
-        if (is_local) raii_release_var(ctx, name);
-        b.CreateStore(llvm::Constant::getNullValue(b.getPtrTy()), slot)->setVolatile(vol);
-        emit_destroy_value(ctx, v, type);
+            if (is_local) raii_release_var(ctx, name);
+            b.CreateStore(llvm::Constant::getNullValue(b.getPtrTy()), slot)->setVolatile(vol);
+            emit_destroy_value(ctx, v, type);
+        }
     }
 };
 
