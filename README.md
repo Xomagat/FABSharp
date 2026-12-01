@@ -239,4 +239,4 @@ fix continue target in for loop codegen
 
 ## Лицензия
 
-Лицензия пока не выбрана.
+MIT
