@@ -10,6 +10,7 @@
 #include "../../CodeGen/CodegenContext.h"
 
 #include "Expression.h"
+#include "AssigementStatement.h"
 
 template<class... Ts> struct overloaded : Ts... { using Ts::operator()...; };
 
@@ -49,6 +50,13 @@ public:
 
     llvm::Value* codegen_expected(CodegenContext& ctx, const std::string& expected) const override
     {
+        if (std::holds_alternative<NullTag>(value))
+        {
+            llvm::Type* t = type_to_llvm(expected, ctx.builder);
+            if (!t->isPointerTy())
+                throw std::runtime_error("null cannot be used as '" + expected + "'");
+            return llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(t));
+        }
         if (!num_type.empty()) return typed(ctx);
         if (expected == "ldouble" && std::holds_alternative<long double>(value))
             return llvm::ConstantFP::get(llvm::Type::getX86_FP80Ty(ctx.context), llvm::StringRef(text));

@@ -1,11 +1,18 @@
-class o { public: o() {} }
-
-define main(list<string> args) -> int
+class Node
 {
-    o obj1 = new o();
-    o obj2 = new o();
+public:
+    int value;
+    Node next;
+    Node(int v, Node n) { value = v; next = n; }
+}
 
-    delete obj1, obj2;
+define show(dict<string,int> d) -> int { return d.length(); }
 
+define main() -> int
+{
+    Node tail = new Node(2, null);
+    Node head = new Node(1, tail);
+    writeln head.next.value;          // 2
+    writeln show({"a": 1, "b": 2});   // 2
     return 0;
 }

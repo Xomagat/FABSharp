@@ -51,6 +51,8 @@ public:
         throw std::runtime_error("Dict literal needs a type context: dict<K,V> x = {...};");
     }
 
+    bool needs_type_context() const override { return true; }
+
     std::string to_str() const override
     {
         return "";

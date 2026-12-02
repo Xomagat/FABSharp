@@ -75,6 +75,8 @@ public:
         return list;
     }
 
+    bool needs_type_context() const override { return true; }
+
     std::string to_str() const override
     {
         return "";

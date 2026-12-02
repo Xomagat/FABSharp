@@ -176,8 +176,7 @@ public:
 
         if (is_struct(recv_type)) throw std::runtime_error("Struct methods are not supported yet");
 
-        if (has_named() || (is_class(recv_type) && !has_arity(get_class(ctx, recv_type))))
-            return codegen_named(ctx, self, recv_type);
+        if (has_named() || is_class(recv_type)) return codegen_named(ctx, self, recv_type);
 
         std::vector<llvm::Value*> vals{self};
         std::vector<std::string> tail_types;
@@ -191,27 +190,6 @@ public:
             }
             vals.push_back(a->codegen(ctx));
             tail_types.push_back(type_of(ctx, vals.back()));
-        }
-
-        if (is_class(recv_type))
-        {
-            auto& ci = get_class(ctx, recv_type);
-            const MethodInfo* mi = nullptr;
-            if (auto m = ci.methods.find(mangle_name(name, tail_types)); m != ci.methods.end())
-                mi = &m->second;
-            else
-                mi = pick_method_converted(ci.methods, name, tail_types);
-
-            if (!mi)
-                throw std::runtime_error("Class '" + recv_type + "' has no method '" + name + "' with these arguments");
-            if (!mi->is_public && ctx.current_class != recv_type)
-                throw std::runtime_error("Method '" + name + "' is private!");
-
-            std::vector<llvm::Value*> cargs{self};
-            for (size_t i = 0; i < mi->args.size(); ++i)
-                cargs.push_back(coerceToType(vals[i + 1],
-                                type_to_llvm(mi->args[i], ctx.builder), ctx.builder));
-            return emit_virtual(ctx, self, *mi, cargs);
         }
 
         if (is_enum(recv_type))

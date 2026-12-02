@@ -469,7 +469,9 @@ public:
             return emit_spawn(context, fv->to_str(), vals);
         }
 
-        if (has_named()) return codegen_named(context);
+        bool ctx_args = false;
+        for (auto& a : args) ctx_args |= a->needs_type_context();
+        if (has_named() || ctx_args) return codegen_named(context);
 
         std::vector<llvm::Value*> vals;
         for (auto& a : args) vals.push_back(a->codegen(context));

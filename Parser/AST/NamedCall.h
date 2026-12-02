@@ -109,7 +109,7 @@ inline llvm::Value* emit_named_call(CodegenContext& ctx,
     if (ms.size() > 1)
     {
         for (size_t i = 0; i < args.size(); ++i)
-            if (!args[i]->is_null_literal()) pre[i] = args[i]->codegen(ctx);
+            if (!args[i]->needs_type_context()) pre[i] = args[i]->codegen(ctx);
 
         int best = INT_MAX; bool tie = false;
         for (size_t m = 0; m < ms.size(); ++m)

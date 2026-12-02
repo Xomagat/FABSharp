@@ -33,6 +33,8 @@ public:
 
     virtual std::string to_str() const = 0;
 
+    virtual bool needs_type_context() const { return is_null_literal(); }
+
     llvm::Value* gen(CodegenContext& c) const
         { return guard(loc, [&]{ return codegen(c); }); }
     llvm::Value* gen_expected(CodegenContext& c, const std::string& e) const

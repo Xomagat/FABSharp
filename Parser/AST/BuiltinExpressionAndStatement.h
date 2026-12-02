@@ -548,6 +548,8 @@ public:
         throw std::runtime_error("await needs a type context: int x = await t;");
     }
 
+    bool needs_type_context() const override { return true; }
+
     std::string to_str() const override { return "await " + target->to_str(); }
 };
 
