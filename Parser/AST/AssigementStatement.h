@@ -457,13 +457,28 @@ inline llvm::Value* emit_enum_to_str(CodegenContext& ctx, llvm::Value* v, const 
     return tag(ctx, r, "string");
 }
 
-// Color <-> int и Color <-> Color2 только через cast<>
 inline void check_enum_assign(CodegenContext& ctx, llvm::Value* v, const std::string& target)
 {
     std::string src = type_of(ctx, v);
     if ((is_enum(src) || is_enum(target)) && src != target)
         throw std::runtime_error("Cannot convert '" + src + "' to '" + target
                                  + "': use cast<" + target + ">(...)");
+}
+
+inline bool has_callable(const std::unordered_map<std::string, MethodInfo>& table,
+                         const std::string& name, size_t argc, bool named)
+{
+    for (auto& [key, mi] : table)
+    {
+        if (!key.starts_with(name + "#")) continue;
+        if (named) return true;
+        if (mi.args.size() < argc) continue;
+        bool ok = true;
+        for (size_t i = argc; i < mi.args.size() && ok; ++i)
+            ok = i < mi.defaults.size() && mi.defaults[i];
+        if (ok) return true;
+    }
+    return false;
 }
 
 inline llvm::Value* emit_base(CodegenContext& ctx, const Expression& e, std::string& type)

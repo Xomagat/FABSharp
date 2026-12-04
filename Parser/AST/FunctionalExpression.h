@@ -239,6 +239,9 @@ inline llvm::Value* call_user_converted(CodegenContext& ctx, const std::string& 
     return r;
 }
 
+inline llvm::Value* try_implicit_this_call(CodegenContext&, const std::string&,
+        const std::vector<std::unique_ptr<Expression>>&, const std::vector<std::string>&);
+
 class FunctionalExpression : public Expression
 {
 private:
@@ -455,6 +458,7 @@ public:
     llvm::Value* codegen(CodegenContext& context) const override
     {
         if (auto* s = try_struct_ctor(context)) return s;
+        if (auto* r = try_implicit_this_call(context, name, args, names)) return r;
 
         if (name == "spawn" && !args.empty() && !has_named()
         && !context.overloads.contains("spawn"))

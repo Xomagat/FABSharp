@@ -509,3 +509,37 @@ public:
 
     std::string to_str() const override { return cls + "." + name + "(...)"; }
 };
+
+inline llvm::Value* try_implicit_this_call(CodegenContext& ctx, const std::string& name,
+        const std::vector<std::unique_ptr<Expression>>& args,
+        const std::vector<std::string>& names)
+{
+    if (ctx.current_class.empty()) return nullptr;
+    if (name.find("::") != std::string::npos) return nullptr;
+
+    auto& ci = get_class(ctx, ctx.current_class);
+    bool named = any_named(names);
+    bool in_instance = ctx.variables.contains("this");
+    auto nm = [&](size_t i) { return i < names.size() ? names[i] : std::string(); };
+
+    if (has_callable(ci.methods, name, args.size(), named))
+    {
+        if (!in_instance)
+            throw std::runtime_error("Cannot call instance method '" + name
+                                     + "' from a static method");
+        std::string n = name;      // конструктор берёт std::string& (не const)
+        MethodCallExpression call(n, std::make_unique<VariableExpression>("this"));
+        for (size_t i = 0; i < args.size(); ++i)
+            call.add_arg(nm(i), std::make_unique<RefExpression>(args[i].get()));
+        return call.codegen(ctx);
+    }
+
+    if (has_callable(ci.statics, name, args.size(), named))
+    {
+        StaticCallExpression call(ctx.current_class, name);
+        for (size_t i = 0; i < args.size(); ++i)
+            call.add_arg(nm(i), std::make_unique<RefExpression>(args[i].get()));
+        return call.codegen(ctx);
+    }
+    return nullptr;
+}

@@ -40,3 +40,20 @@ public:
     llvm::Value* gen_expected(CodegenContext& c, const std::string& e) const
         { return guard(loc, [&]{ return codegen_expected(c, e); }); }
 };
+
+class RefExpression : public Expression
+{
+    const Expression* e;
+public:
+    explicit RefExpression(const Expression* e) : e(e) { loc = e->loc; }
+
+    llvm::Value* codegen(CodegenContext& c) const override { return e->codegen(c); }
+    llvm::Value* codegen_expected(CodegenContext& c, const std::string& t) const override
+    { return e->codegen_expected(c, t); }
+    llvm::Value* codegen_addr(CodegenContext& c, std::string& t) const override
+    { return e->codegen_addr(c, t); }
+    bool is_null_literal() const override       { return e->is_null_literal(); }
+    bool needs_type_context() const override    { return e->needs_type_context(); }
+    std::string var_name() const override       { return e->var_name(); }
+    std::string to_str() const override         { return e->to_str(); }
+};

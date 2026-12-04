@@ -1,18 +1,20 @@
-class Node
+use math;
+
+class Calc
 {
 public:
-    int value;
-    Node next;
-    Node(int v, Node n) { value = v; next = n; }
+    static define sq(int x) -> int { return x * x; }
+    define twice(int x) -> int { return add(x, x); }               // метод ниже по тексту
+    define add(int a, int b) -> int { return a + b; }
+    define hyp(int a, int b) -> int { return add(sq(a), sq(b)); }  // статический из экземпляра
+    define big(int a, int b) -> int { return max(a, b); }          // нет метода max/2: stdlib
 }
-
-define show(dict<string,int> d) -> int { return d.length(); }
 
 define main() -> int
 {
-    Node tail = new Node(2, null);
-    Node head = new Node(1, tail);
-    writeln head.next.value;          // 2
-    writeln show({"a": 1, "b": 2});   // 2
+    Calc c;
+    writeln c.twice(3);    // 6
+    writeln c.hyp(3, 4);   // 25
+    writeln c.big(2, 7);   // 7
     return 0;
 }
