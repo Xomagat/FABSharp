@@ -1,16 +1,15 @@
-class Animal { }
-class Dog : Animal { }
-class Cat : Animal { }
-class Box { public: Dog content; }
+class Dog : Animal { public: define name() -> string { return "dog"; } }
+class Animal { public: define name() -> string { return "animal"; } }
 
-define pick() -> Dog { return new Cat(); }         // ОШИБКА 3
+class Holder { public: Vec v; }
+struct Vec { int x; int y; }
 
 define main() -> int
 {
-    Dog bad = new Cat();                           // ОШИБКА 1: 'Cat' -> 'Dog'
-    Animal ok = new Dog();                         // ок
-    Dog down = ok;                                 // ОШИБКА 2 (с подсказкой про downcast)
-    Box b;
-    b.content = new Cat();                         // ОШИБКА 4
+    Dog d;
+    writeln d.name();            // dog
+    Holder h;
+    h.v = Vec(1, 2);
+    writeln h.v.x;               // 1
     return 0;
 }

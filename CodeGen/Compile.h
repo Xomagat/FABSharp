@@ -9,6 +9,7 @@
 #include <vector>
 #include <string>
 #include <iostream>
+#include <functional>
 
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/TargetParser/Host.h"

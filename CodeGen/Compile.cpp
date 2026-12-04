@@ -1,5 +1,48 @@
 #include "Compile.h"
 
+static std::unordered_set<const Statement*> declare_classes(CodegenContext& ctx, std::vector<std::unique_ptr<Statement>>& stmts)
+{
+    std::unordered_map<std::string, ClassDefineStatement*> by_name;
+    for (auto& s : stmts)
+        if (auto* c = dynamic_cast<ClassDefineStatement*>(s.get()))
+            if (!by_name.emplace(c->get_name(), c).second)
+                g_diags.push_back(FabError("Class '" + c->get_name() + "' is already defined", c->loc));
+
+    std::unordered_set<const Statement*> declared;
+    std::unordered_set<std::string> visited;
+
+    std::function<void(ClassDefineStatement*)> go = [&](ClassDefineStatement* c)
+    {
+        if (!visited.insert(c->get_name()).second) return;
+        for (auto& d : c->deps())
+            if (auto it = by_name.find(d); it != by_name.end()) go(it->second);
+        try { c->declare(ctx); declared.insert(c); }
+        catch (const FabError& e)           { g_diags.push_back(e); }
+        catch (const std::runtime_error& e) { g_diags.push_back(FabError(e.what(), c->loc)); }
+    };
+
+    for (auto& s : stmts)
+        if (auto* c = dynamic_cast<ClassDefineStatement*>(s.get()))
+            if (by_name[c->get_name()] == c) go(c);
+    return declared;
+}
+
+static void gen_all(CodegenContext& ctx, std::vector<std::unique_ptr<Statement>>& stmts,
+                    const std::unordered_set<const Statement*>& declared)
+{
+    for (auto& stmt : stmts)
+    {
+        try
+        {
+            if (dynamic_cast<ClassDefineStatement*>(stmt.get()) && !declared.contains(stmt.get()))
+                continue;
+            stmt->gen(ctx);
+        }
+        catch (const FabError& e)           { g_diags.push_back(e); }
+        catch (const std::runtime_error& e) { g_diags.push_back(FabError(e.what(), stmt->loc)); }
+    }
+}
+
 void compile(std::vector<std::unique_ptr<Statement>>& statements,
              const std::string& obj_path, const CompileOptions& opts)
 {
@@ -16,6 +59,10 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
     ctx.init_tail = llvm::BasicBlock::Create(context, "entry", ctx.init_fn);
 
     bool has_user_main = false;
+
+    auto declared = declare_classes(ctx, statements);
+    if (!g_diags.empty()) return;
+
     for (auto& stmt : statements)
         if (auto fn = dynamic_cast<FunctionDefineStatement*>(stmt.get()))
             if (fn->get_name() == "main")
@@ -34,16 +81,7 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
 
         raii_push_scope(ctx);
 
-        for (auto& stmt : statements)
-        {
-            try
-            {
-                if (auto* c = dynamic_cast<ClassDefineStatement*>(stmt.get())) c->declare(ctx);
-                stmt->gen(ctx);
-            }
-            catch (const FabError& e)           { g_diags.push_back(e); }
-            catch (const std::runtime_error& e) { g_diags.push_back(FabError(e.what(), stmt->loc)); }
-        }
+        gen_all(ctx, statements, declared);
 
         if (!g_diags.empty()) return;
 
@@ -52,16 +90,7 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
     }
     else
     {
-        for (auto& stmt : statements)
-        {
-            try
-            {
-                if (auto* c = dynamic_cast<ClassDefineStatement*>(stmt.get())) c->declare(ctx);
-                stmt->gen(ctx);
-            }
-            catch (const FabError& e)           { g_diags.push_back(e); }
-            catch (const std::runtime_error& e) { g_diags.push_back(FabError(e.what(), stmt->loc)); }
-        }
+        gen_all(ctx, statements, declared);
 
         if (!g_diags.empty()) return;
     }

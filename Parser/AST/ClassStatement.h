@@ -133,6 +133,18 @@ public:
     void add_field(FieldInfo f)   { fields.push_back(std::move(f)); }
     void add_method(MethodDecl m) { methods.push_back(std::move(m)); }
     void set_ctor(MethodDecl m)   { ctor = std::move(m); }
+    const std::string& get_name() const { return name; }
+
+    std::vector<std::string> deps() const
+    {
+        std::vector<std::string> d;
+        if (!parent.empty()) d.push_back(parent);
+        auto add = [&](const std::string& t) { if (is_struct(t)) d.push_back(t); };
+        for (auto& f : fields)  add(f.type);
+        for (auto& m : methods) { add(m.ret); for (auto& a : m.arg_types) add(a); }
+        if (ctor) for (auto& a : ctor->arg_types) add(a);
+        return d;
+    }
 
     void declare(CodegenContext& ctx) const
     {
