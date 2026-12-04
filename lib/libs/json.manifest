@@ -1,0 +1,86 @@
+# JSON v0.1
+# Created on 03.12.2026
+# Last update 03.12.2026
+
+class json free fab_json_free new json_object
+
+# Create (new json() is the same as json_object())
+json_object   fab_json_object       json   :
+json_array    fab_json_array        json   :
+json_null     fab_json_null         json   :
+json_bool     fab_json_from_bool    json   : bool
+json_int      fab_json_from_int     json   : int
+json_int      fab_json_from_long    json   : long
+json_double   fab_json_from_double  json   : double
+json_str      fab_json_from_str     json   : string
+json_parse    fab_json_parse        json   : string
+json_load     fab_json_load         json   : string
+json_valid    fab_json_valid        bool   : string
+json_quote    fab_json_quote        string : string
+json_error    fab_json_error        string :
+
+# Kind
+json.is_valid   fab_json_is_valid   bool   : json
+json.type       fab_json_type       string : json
+json.is_null    fab_json_is_null    bool   : json
+json.is_bool    fab_json_is_bool    bool   : json
+json.is_int     fab_json_is_int     bool   : json
+json.is_double  fab_json_is_double  bool   : json
+json.is_number  fab_json_is_number  bool   : json
+json.is_string  fab_json_is_string  bool   : json
+json.is_array   fab_json_is_array   bool   : json
+json.is_object  fab_json_is_object  bool   : json
+
+# Value (a wrong kind gives the fallback)
+json.as_str     fab_json_as_str     string : json, string:fallback=""
+json.as_int     fab_json_as_int     int    : json, int:fallback=0
+json.as_long    fab_json_as_long    long   : json, long:fallback=0
+json.as_double  fab_json_as_double  double : json, double:fallback=0.0
+json.as_bool    fab_json_as_bool    bool   : json, bool:fallback=false
+
+# Access (get / path / items return children WITHOUT ownership)
+json.get        fab_json_ref_key    json   : json, string
+json.get        fab_json_ref_index  json   : json, int
+json.path       fab_json_ref_path   json   : json, string
+json.get_str    fab_json_get_str    string : json, string, string:fallback=""
+json.get_int    fab_json_get_int    int    : json, string, int:fallback=0
+json.get_long   fab_json_get_long   long   : json, string, long:fallback=0
+json.get_double fab_json_get_double double : json, string, double:fallback=0.0
+json.get_bool   fab_json_get_bool   bool   : json, string, bool:fallback=false
+json.has        fab_json_has        bool   : json, string
+json.keys       fab_json_keys       list<string> : json
+json.items      fab_json_items      list<json>   : json
+json.key_at     fab_json_key_at     string : json, int
+json.length     fab_json_length     int    : json
+json.empty      fab_json_empty      bool   : json
+
+# Object: set (the value is copied)
+json.set        fab_json_set_str    bool   : json, string, string
+json.set        fab_json_set_int    bool   : json, string, int
+json.set        fab_json_set_long   bool   : json, string, long
+json.set        fab_json_set_double bool   : json, string, double
+json.set        fab_json_set_bool   bool   : json, string, bool
+json.set        fab_json_set_json   bool   : json, string, json
+json.set_null   fab_json_set_null   bool   : json, string
+
+# Array: addend (to the end), insert
+json.addend     fab_json_addend_str    bool : json, string
+json.addend     fab_json_addend_int    bool : json, int
+json.addend     fab_json_addend_long   bool : json, long
+json.addend     fab_json_addend_double bool : json, double
+json.addend     fab_json_addend_bool   bool : json, bool
+json.addend     fab_json_addend_json   bool : json, json
+json.addend_null fab_json_addend_null  bool : json
+json.insert     fab_json_insert_json   bool : json, int, json
+
+# Remove
+json.remove     fab_json_remove     bool   : json, string
+json.remove_at  fab_json_remove_at  bool   : json, int
+json.clear      fab_json_clear      void   : json
+
+# Output, copy, compare
+json.to_str     fab_json_to_str     string : json
+json.pretty     fab_json_pretty     string : json, int:indent=2
+json.save       fab_json_save       bool   : json, string, int:indent=2
+json.copy       fab_json_copy       json   : json
+json.equals     fab_json_equals     bool   : json, json

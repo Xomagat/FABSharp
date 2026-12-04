@@ -1,27 +1,46 @@
-class Account
-{
-private:
-    int balance;
-    define audit() -> int { return balance; }              // только Account
-protected:
-    int rate = 5;
-    define fee() -> int { return rate * 2; }               // Account и наследники
-public:
-    Account(int b) { balance = b; }
-    define total() -> int { return audit() + fee(); }      // части A и B вместе
-}
-
-class Savings : Account
-{
-public:
-    Savings(int b) : Account(b) { }
-    define bonus() -> int { return fee() + rate; }         // protected из наследника
-}
+use json;
 
 define main() -> int
 {
-    Savings s = new Savings(100);
-    writeln s.total();   // 100 + 10 = 110
-    writeln s.bonus();   // 10 + 5 = 15
+    string text = "{\"name\":\"FAB#\",\"version\":{\"major\":0,\"minor\":5},\"tags\":[\"fast\",\"llvm\"],\"pi\":3.14,\"debug\":false}";
+
+    json root = json_parse(text);
+    if (!root.is_valid())
+    {
+        writeln json_error();
+        return 1;
+    }
+
+    writeln root.get_str("name");                 // FAB#
+    writeln root.path("version.minor").as_int();  // 5
+    writeln root.path("tags[1]").as_str();        // llvm
+    writeln root.get_int("missing", -1);          // -1
+    writeln root.to_str();
+    // {"name":"FAB#","version":{"major":0,"minor":5},"tags":["fast","llvm"],"pi":3.14,"debug":false}
+
+    // Build
+    json cfg = new json();
+    cfg.set("host", "localhost");
+    cfg.set("port", 8080);
+    cfg.set("secure", true);
+
+    json squares = json_array();
+    for (int i = 0; i < 3; i++) squares.addend(i * i);
+    cfg.set("squares", squares);                  // a copy goes into cfg
+    cfg.set_null("proxy");
+    writeln cfg.pretty();
+
+    // Iterate
+    for (json item in squares.items()) writeln item.as_int();     // 0 1 4
+    for (string k in cfg.keys()) writeln k;                       // host port secure squares proxy
+
+    // File and compare
+    cfg.save("config.json");
+    json back = json_load("config.json");
+    writeln back.equals(cfg);                     // true
+
+    // Error with a position
+    json bad = json_parse("{\"a\": [1, 2,]}");
+    writeln json_error();                         // json: line 1, column 13: unexpected character
     return 0;
 }
