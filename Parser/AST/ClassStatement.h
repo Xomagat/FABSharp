@@ -300,7 +300,7 @@ public:
                 return cp->ctor_defaults[p]->codegen_expected(cx, cp->ctor_args[p]);
             };
             c.emit = [cp, obj](CodegenContext& cx, std::vector<llvm::Value*>& v) -> llvm::Value* {
-                std::vector<llvm::Value*> all{obj};                 // первым идёт указатель на объект
+                std::vector<llvm::Value*> all{obj};
                 all.insert(all.end(), v.begin(), v.end());
                 cx.builder.CreateCall(cp->ctor, all);
                 return obj;
@@ -317,6 +317,7 @@ public:
         for (size_t i = 0; i < args.size(); ++i)
         {
             llvm::Value* v = args[i]->codegen_expected(ctx, ci.ctor_args[i]);
+            if (!args[i]->is_null_literal()) check_class_assign(ctx, v, ci.ctor_args[i]);
             vals.push_back(coerceToType(v, type_to_llvm(ci.ctor_args[i], b), b));
         }
         b.CreateCall(ci.ctor, vals);
@@ -376,6 +377,7 @@ public:
 
         llvm::Value* v = value->is_null_literal() ? llvm::Constant::getNullValue(lt)
                                                   : value->codegen_expected(ctx, ft);
+        if (!value->is_null_literal()) check_class_assign(ctx, v, ft);
         raii_release_expr(ctx, *value);
         ctx.builder.CreateStore(coerceToType(v, lt, ctx.builder), ptr);
     }
@@ -508,6 +510,11 @@ public:
         if (!can_access(ctx, mi->owner, mi->is_public, mi->is_protected))
             throw std::runtime_error("Static method '" + name + "' is "
                                      + (mi->is_protected ? "protected" : "private") + "!");
+
+        for (size_t i = 0; i < vals.size(); ++i)
+        {
+            if (!args[i]->is_null_literal()) check_class_assign(ctx, vals[i], ci.ctor_args[i]);
+        }
 
         for (size_t i = 0; i < vals.size(); ++i)
             vals[i] = coerceToType(vals[i], type_to_llvm(mi->args[i], ctx.builder), ctx.builder);

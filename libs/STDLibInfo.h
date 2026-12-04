@@ -66,6 +66,20 @@ struct LibTypeInfo
 };
 
 inline std::unordered_map<std::string, LibTypeInfo> lib_types;
+inline std::unordered_map<std::string, std::string> class_parent;
+
+inline int class_distance(std::string from, const std::string& to)
+{
+    if (from == to) return 0;
+    for (int d = 1; d <= 256; ++d)
+    {
+        auto it = class_parent.find(from);
+        if (it == class_parent.end()) return -1;
+        from = it->second;
+        if (from == to) return d;
+    }
+    return -1;
+}
 
 inline bool is_lib_type(const std::string& t) { return lib_types.contains(t); }
 

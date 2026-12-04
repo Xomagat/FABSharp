@@ -647,6 +647,13 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
         pos += len;
     }
 
+    if (!parent.empty())
+    {
+        if (class_distance(parent, full) >= 0)
+            throw std::runtime_error("Inheritance cycle: '" + full + "' and '" + parent + "'");
+        class_parent[full] = parent;
+    }
+
     consume(token_type::LBRACKET);
     auto cls = std::make_unique<ClassDefineStatement>(full, parent, is_struct);
     bool is_public = is_struct;

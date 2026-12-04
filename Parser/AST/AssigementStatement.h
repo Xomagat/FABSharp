@@ -478,6 +478,18 @@ inline void check_enum_assign(CodegenContext& ctx, llvm::Value* v, const std::st
                                  + "': use cast<" + target + ">(...)");
 }
 
+inline void check_class_assign(CodegenContext& ctx, llvm::Value* v, const std::string& target)
+{
+    if (!is_class(target)) return;
+    std::string src = type_of(ctx, v);
+    if (!is_class(src) || class_distance(src, target) >= 0) return;
+
+    std::string msg = "Cannot convert '" + src + "' to '" + target + "'";
+    if (class_distance(target, src) > 0)
+        msg += ": '" + target + "' is derived from '" + src + "' (implicit downcast is not allowed)";
+    throw std::runtime_error(msg);
+}
+
 inline bool has_callable(const std::unordered_map<std::string, MethodInfo>& table,
                          const std::string& name, size_t argc, bool named)
 {
@@ -813,6 +825,7 @@ public:
                         ? (is_container(ft) ? emit_container_new(context, ft)
                                             : llvm::Constant::getNullValue(lt))
                         : expression->codegen_expected(context, ft);
+                    if (!expression->is_null_literal()) check_class_assign(context, val, ft);
                     raii_release_expr(context, *expression);
                     context.builder.CreateStore(coerceToType(val, lt, context.builder), p);
                     return;
@@ -823,6 +836,7 @@ public:
                     llvm::Value* val = expression->is_null_literal()
                         ? llvm::Constant::getNullValue(g->gv->getValueType())
                         : expression->codegen_expected(context, g->type);
+                    if (!expression->is_null_literal()) check_class_assign(context, val, ft);
                     raii_release_expr(context, *expression);
                     context.builder.CreateStore(coerceToType(val, g->gv->getValueType(), context.builder), g->gv);
                     return;
@@ -847,7 +861,11 @@ public:
                 ? (is_container(vt) ? emit_container_new(context, vt)
                                     : llvm::Constant::getNullValue(it->second->getAllocatedType()))
                 : expression->codegen_expected(context, vt);
-            if (!expression->is_null_literal()) check_enum_assign(context, val, vt);
+            if (!expression->is_null_literal())
+            {
+                check_enum_assign(context, val, vt);
+                check_class_assign(context, val, vt);
+            }
             val = coerceToType(val, it->second->getAllocatedType(), context.builder);
 
             auto oit = context.var_owned.find(name);
@@ -933,6 +951,7 @@ public:
             {
                 val = expression->codegen_expected(context, type);
                 check_enum_assign(context, val, type);
+                check_class_assign(context, val, type);
             }
 
             val = coerceToType(val, llvmType, b);

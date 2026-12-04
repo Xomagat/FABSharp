@@ -23,6 +23,7 @@ public:
             auto* it = type_to_llvm(context.current_ret, context.builder);
             llvm::Value* v = expr->is_null_literal() ? llvm::Constant::getNullValue(it)
                                              : expr->codegen_expected(context, context.current_ret);
+            if (!expr->is_null_literal()) check_class_assign(context, v, context.current_ret);
             v = coerceToType(v, it, context.builder);
             emit_unwind_to(context, 0, 0, v);
             context.builder.CreateRet(v);
