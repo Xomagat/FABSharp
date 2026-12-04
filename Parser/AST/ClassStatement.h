@@ -18,6 +18,7 @@ struct MethodDecl
     bool is_static = false;
     std::vector<std::shared_ptr<Expression>> defaults;
     bool has_try = false;
+    bool is_protected = false;
 };
 
 class DtorBody : public Statement
@@ -205,6 +206,8 @@ public:
             {
                 auto* fn = make(m, name + ".static." + key);
                 ci.statics[key] = {fn, m.ret, m.arg_types, m.is_public, -1, true, m.arg_names, m.defaults};
+                ci.statics[key].owner = name;
+                ci.statics[key].is_protected = m.is_protected;
                 continue;
             }
             auto* fn = make(m, name + "." + key);
@@ -214,12 +217,17 @@ public:
             {
                 if (it->second.ret != m.ret)
                     throw std::runtime_error("Override of '" + m.name + "' changes return type!");
+                if (access_rank(m.is_public, m.is_protected)
+                        < access_rank(it->second.is_public, it->second.is_protected))
+                    throw std::runtime_error("Override of '" + m.name + "' cannot reduce access");
                 slot = it->second.slot;
                 ci.vslots[slot] = fn;
             }
             else { slot = (int)ci.vslots.size(); ci.vslots.push_back(fn); }
 
             ci.methods[key] = {fn, m.ret, m.arg_types, m.is_public, slot, false, m.arg_names, m.defaults};
+            ci.methods[key].owner = name;
+            ci.methods[key].is_protected = m.is_protected;
         }
 
         auto* arrTy = llvm::ArrayType::get(b.getPtrTy(), ci.vslots.size());
@@ -445,9 +453,10 @@ public:
                     const MethodInfo* mp = &mi;
                     c.emit = [this, mp](CodegenContext& cx, std::vector<llvm::Value*>& v) -> llvm::Value*
                     {
-                        if (!mp->is_public && cx.current_class != cls)
-                            throw std::runtime_error("Static method '" + name + "' is private!");
-                        llvm::Value* r = cx.builder.CreateCall(mp->fn, v);       // this не передаётся
+                        if (!can_access(cx, mp->owner, mp->is_public, mp->is_protected))
+                            throw std::runtime_error("Static method '" + name + "' is "
+                                                     + (mp->is_protected ? "protected" : "private") + "!");
+                        llvm::Value* r = cx.builder.CreateCall(mp->fn, v);
                         if (mp->ret != "void") cx.value_types[r] = mp->ret;
                         return r;
                     };
@@ -496,8 +505,9 @@ public:
 
         if (!mi)
             throw std::runtime_error("Class '" + cls + "' has no static method '" + name + "' with these arguments");
-        if (!mi->is_public && ctx.current_class != cls)
-            throw std::runtime_error("Static method '" + name + "' is private!");
+        if (!can_access(ctx, mi->owner, mi->is_public, mi->is_protected))
+            throw std::runtime_error("Static method '" + name + "' is "
+                                     + (mi->is_protected ? "protected" : "private") + "!");
 
         for (size_t i = 0; i < vals.size(); ++i)
             vals[i] = coerceToType(vals[i], type_to_llvm(mi->args[i], ctx.builder), ctx.builder);

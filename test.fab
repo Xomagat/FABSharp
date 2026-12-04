@@ -1,20 +1,27 @@
-use math;
+class Account
+{
+private:
+    int balance;
+    define audit() -> int { return balance; }              // только Account
+protected:
+    int rate = 5;
+    define fee() -> int { return rate * 2; }               // Account и наследники
+public:
+    Account(int b) { balance = b; }
+    define total() -> int { return audit() + fee(); }      // части A и B вместе
+}
 
-class Calc
+class Savings : Account
 {
 public:
-    static define sq(int x) -> int { return x * x; }
-    define twice(int x) -> int { return add(x, x); }               // метод ниже по тексту
-    define add(int a, int b) -> int { return a + b; }
-    define hyp(int a, int b) -> int { return add(sq(a), sq(b)); }  // статический из экземпляра
-    define big(int a, int b) -> int { return max(a, b); }          // нет метода max/2: stdlib
+    Savings(int b) : Account(b) { }
+    define bonus() -> int { return fee() + rate; }         // protected из наследника
 }
 
 define main() -> int
 {
-    Calc c;
-    writeln c.twice(3);    // 6
-    writeln c.hyp(3, 4);   // 25
-    writeln c.big(2, 7);   // 7
+    Savings s = new Savings(100);
+    writeln s.total();   // 100 + 10 = 110
+    writeln s.bonus();   // 10 + 5 = 15
     return 0;
 }

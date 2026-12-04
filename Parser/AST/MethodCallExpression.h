@@ -87,11 +87,11 @@ private:
 
                 NamedCand c = sig_cand(mi);
                 const MethodInfo* mp = &mi;
-                c.emit = [this, self, mp, recv_type](CodegenContext& cx,
-                                                     std::vector<llvm::Value*>& v) -> llvm::Value*
+                c.emit = [this, self, mp](CodegenContext& cx, std::vector<llvm::Value*>& v) -> llvm::Value*
                 {
-                    if (!mp->is_public && cx.current_class != recv_type)
-                        throw std::runtime_error("Method '" + name + "' is private!");
+                    if (!can_access(cx, mp->owner, mp->is_public, mp->is_protected))
+                        throw std::runtime_error("Method '" + name + "' is "
+                                                 + (mp->is_protected ? "protected" : "private") + "!");
                     std::vector<llvm::Value*> cargs{self};
                     cargs.insert(cargs.end(), v.begin(), v.end());
                     return emit_virtual(cx, self, *mp, cargs);

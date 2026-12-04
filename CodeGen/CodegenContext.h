@@ -35,12 +35,15 @@ struct LoopTargets
 };
 
 struct FieldInfo  { std::string name, type; bool is_public; std::string owner;
-    std::shared_ptr<Expression> init; };
+    std::shared_ptr<Expression> init;
+    bool is_protected = false; };
 
 struct MethodInfo { llvm::Function* fn; std::string ret; std::vector<std::string> args;
     bool is_public; int slot = -1; bool is_static = false;
     std::vector<std::string> names;
-    std::vector<std::shared_ptr<Expression>> defaults; };
+    std::vector<std::shared_ptr<Expression>> defaults;
+    std::string owner;
+    bool is_protected = false; };
 
 struct FuncSig
 {

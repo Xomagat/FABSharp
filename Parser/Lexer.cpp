@@ -196,6 +196,7 @@ void Lexer::tokenize_word()
         {"static",     token_type::STATIC},
         {"private",    token_type::PRIVATE},
         {"public",     token_type::PUBLIC},
+        {"protected",  token_type::PROTECTED},
         {"delete",     token_type::DELETE_KW},
         {"namespace",  token_type::NAMESPACE},
         {"throw",      token_type::THROW},

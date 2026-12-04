@@ -650,11 +650,17 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
     consume(token_type::LBRACKET);
     auto cls = std::make_unique<ClassDefineStatement>(full, parent, is_struct);
     bool is_public = is_struct;
+    bool is_prot   = false;
 
     while (!match(token_type::RBRACKET))
     {
-        if (match(token_type::PRIVATE)) { consume(token_type::COLON); is_public = false; continue; }
-        if (match(token_type::PUBLIC))  { consume(token_type::COLON); is_public = true;  continue; }
+        if (match(token_type::PRIVATE))   { consume(token_type::COLON); is_public = false; is_prot = false; continue; }
+        if (match(token_type::PROTECTED))
+        {
+            if (is_struct) throw std::runtime_error("Structs cannot have protected members!");
+            consume(token_type::COLON); is_public = false; is_prot = true; continue;
+        }
+        if (match(token_type::PUBLIC))    { consume(token_type::COLON); is_public = true;  is_prot = false; continue; }
 
         bool st = match(token_type::STATIC);
         if (match(token_type::DEFINE))
@@ -664,9 +670,10 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
             auto fn = define_function(false);
             MethodDecl d{fn->get_type(), fn->get_name(), fn->get_arg_types(),
                          fn->get_arg_names(), fn->get_body(), is_public};
-            d.is_static = st;
-            d.defaults = fn->get_defaults();
-            d.has_try  = fn->get_has_try();
+            d.is_static    = st;
+            d.defaults     = fn->get_defaults();
+            d.has_try      = fn->get_has_try();
+            d.is_protected = is_prot;
             cls->add_method(std::move(d));
             continue;
         }
@@ -739,7 +746,7 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
         if (match(token_type::EQ))
             init = expression();
         consume(token_type::SEMI);
-        cls->add_field({fname, type, is_public, "", init});
+        cls->add_field({fname, type, is_public, "", init, is_prot});
     }
     return cls;
 }

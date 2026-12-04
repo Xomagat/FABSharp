@@ -38,6 +38,7 @@ enum token_type
     STATIC,         // Static class
     PRIVATE,        // Private methods
     PUBLIC,         // Public methods
+    PROTECTED,      // Protected methods
     DELETE_KW,      // Delete command
     NAMESPACE,      // Namespace
     THROW,          // Called errors

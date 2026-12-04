@@ -193,6 +193,17 @@ inline bool class_is_a(CodegenContext& ctx, std::string from, const std::string&
     return false;
 }
 
+inline bool can_access(CodegenContext& ctx, const std::string& owner,
+                       bool is_public, bool is_protected)
+{
+    if (is_public) return true;
+    if (ctx.current_class == owner) return true;
+    return is_protected && class_is_a(ctx, ctx.current_class, owner);
+}
+
+inline int access_rank(bool is_public, bool is_protected)
+{ return is_public ? 2 : is_protected ? 1 : 0; }
+
 inline ClassInfo& get_class(CodegenContext& ctx, const std::string& n)
 {
     auto it = ctx.classes.find(n);
@@ -253,8 +264,10 @@ inline llvm::Value* emit_field_ptr(CodegenContext& ctx, llvm::Value* obj, const 
     int i = ci.field_index(field);
     if (i < 0)
         throw std::runtime_error("Class '" + cls + "' has no field '" + field + "'!");
-    if (!ci.fields[i].is_public && ctx.current_class != cls)
-        throw std::runtime_error("Field '" + field + "' of class '" + cls + "' is private!");
+    auto& fi = ci.fields[i];
+    if (!can_access(ctx, fi.owner, fi.is_public, fi.is_protected))
+        throw std::runtime_error("Field '" + field + "' of class '" + fi.owner + "' is "
+                                 + (fi.is_protected ? "protected" : "private") + "!");
 
     type_out = ci.fields[i].type;
     if (!nonnull) emit_null_check(ctx, obj, "Null reference: field '" + field + "' of " + cls);
