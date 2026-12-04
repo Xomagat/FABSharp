@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" alt="FAB# logo" width="256"/>
+  <img src="logo.png" alt="FAB# logo" width="128"/>
 </p>
 
 # FAB#
