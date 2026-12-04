@@ -384,19 +384,7 @@ inline llvm::Value* emit_object_alloc(CodegenContext& ctx, const std::string& cl
     ctx.owned_values.insert(obj);
     b.CreateStore(cl.vtable, b.CreateStructGEP(cl.st, obj, 0));
 
-    for (size_t i = 0; i < cl.fields.size(); ++i)
-    {
-        auto& f = cl.fields[i];
-        llvm::Value* init = nullptr;
-
-        if (f.init && !f.init->is_null_literal())
-            init = coerceToType(f.init->codegen_expected(ctx, f.type),
-                                type_to_llvm(f.type, b), b);
-        else if (is_container(f.type)) init = emit_container_new(ctx, f.type);
-        else if (f.type == "string")   init = b.CreateGlobalStringPtr("");
-
-        if (init) b.CreateStore(init, b.CreateStructGEP(cl.st, obj, (unsigned)i + 1));
-    }
+    if (cl.needs_init) b.CreateCall(cl.init, {obj});
     return obj;
 }
 

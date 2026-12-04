@@ -52,6 +52,43 @@ public:
     }
 };
 
+class InitBody : public Statement
+{
+    std::string cls, parent;
+public:
+    InitBody(std::string c, std::string p) : cls(std::move(c)), parent(std::move(p)) {}
+
+    void codegen(CodegenContext& ctx) const override
+    {
+        auto& b  = ctx.builder;
+        auto& ci = get_class(ctx, cls);
+        llvm::Value* self = b.CreateLoad(b.getPtrTy(), ctx.variables["this"]);
+
+        if (!parent.empty() && get_class(ctx, parent).needs_init)
+            b.CreateCall(get_class(ctx, parent).init, {self});
+
+        for (size_t i = 0; i < ci.fields.size(); ++i)
+        {
+            auto& f = ci.fields[i];
+            if (f.owner != cls) continue;
+
+            llvm::Type* lt = type_to_llvm(f.type, b);
+            llvm::Value* v = nullptr;
+            if (f.init && !f.init->is_null_literal())
+            {
+                v = f.init->gen_expected(ctx, f.type);
+                check_class_assign(ctx, v, f.type);
+                v = coerceToType(v, lt, b);
+            }
+            else if (is_container(f.type)) v = emit_container_new(ctx, f.type);
+            else if (is_struct(f.type))    v = emit_struct_default(ctx, f.type);
+            else if (f.type == "string")   v = b.CreateGlobalStringPtr("");
+
+            if (v) b.CreateStore(v, b.CreateStructGEP(ci.st, self, (unsigned)i + ci.off));
+        }
+    }
+};
+
 class CtorBody : public Statement
 {
     std::shared_ptr<Statement> user;
@@ -188,6 +225,18 @@ public:
             return;
         }
 
+        ci.init = llvm::Function::Create(
+            llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false),
+               llvm::Function::InternalLinkage, name + ".init", ctx.module);
+               ci.init->addFnAttr(llvm::Attribute::NoUnwind
+        );
+
+        ci.needs_init = !parent.empty() && get_class(ctx, parent).needs_init;
+        for (auto& f : fields)
+            if ((f.init && !f.init->is_null_literal()) || is_container(f.type)
+                || f.type == "string" || is_struct(f.type))
+                ci.needs_init = true;
+
         auto make = [&](const MethodDecl& m, const std::string& sym) {
             std::vector<llvm::Type*> p;
             if (!m.is_static) p.push_back(b.getPtrTy());
@@ -263,6 +312,9 @@ public:
         }
         DtorBody db(dtor_body, name, parent);
         emit_function_body(ctx, ci.dtor, name, {}, {}, "void", db, false, dtor_has_try);
+        
+        InitBody ib(name, parent);
+        emit_function_body(ctx, ci.init, name, {}, {}, "void", ib);
 
         for (auto& m : methods)
         {

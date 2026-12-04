@@ -64,6 +64,9 @@ struct ClassInfo
     std::vector<llvm::Function*> vslots;
     llvm::GlobalVariable* vtable = nullptr;
 
+    llvm::Function* init = nullptr;
+    bool needs_init = false;
+
     bool is_struct = false;
     int  off = 1;
 

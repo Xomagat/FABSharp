@@ -1,15 +1,19 @@
-class Dog : Animal { public: define name() -> string { return "dog"; } }
-class Animal { public: define name() -> string { return "animal"; } }
-
-class Holder { public: Vec v; }
-struct Vec { int x; int y; }
+class Config
+{
+public:
+    int base = 10;
+    int doubled = base * 2;      // видит поле base
+    string name = "cfg";
+    list<int> items;
+}
 
 define main() -> int
 {
-    Dog d;
-    writeln d.name();            // dog
-    Holder h;
-    h.v = Vec(1, 2);
-    writeln h.v.x;               // 1
+    int base = 1000;             // раньше мог «подменить» поле
+    Config c;
+    writeln c.doubled;           // 20
+    c.items.addend(5);
+    writeln c.items.length();    // 1
+    writeln c.name;              // cfg
     return 0;
 }
