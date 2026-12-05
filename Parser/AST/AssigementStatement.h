@@ -303,6 +303,7 @@ inline llvm::Value* emit_virtual_call(CodegenContext& ctx, llvm::Value* self, co
                             b.CreateConstGEP1_32(b.getPtrTy(), vptr, mi.slot));
     llvm::Value* r = b.CreateCall(mi.fn->getFunctionType(), fp, cargs);
     if (mi.ret != "void") ctx.value_types[r] = mi.ret;
+    if (is_rc_type(ctx.func_ret[name])) ctx.owned_values.insert(r);
     return r;
 }
 
@@ -675,7 +676,7 @@ inline void emit_raii_cleanup_var(CodegenContext& ctx, const ScopeVar& sv, llvm:
     val->setVolatile(vol);
 
     llvm::Value* cond = b.CreateAnd(is_own, b.CreateIsNotNull(val));
-    if (keep && keep->getType()->isPointerTy())
+    if (keep && keep->getType()->isPointerTy() && !is_rc_type(sv.type))
         cond = b.CreateAnd(cond, b.CreateICmpNE(val, keep));
 
     llvm::Function* fn = b.GetInsertBlock()->getParent();

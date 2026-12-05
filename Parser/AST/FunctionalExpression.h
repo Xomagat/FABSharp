@@ -235,6 +235,7 @@ inline llvm::Value* call_user_converted(CodegenContext& ctx, const std::string& 
 
     llvm::Value* r = ctx.builder.CreateCall(fn, out);
     auto& rt = ctx.func_ret[key];
+    if (is_rc_type(rt)) ctx.owned_values.insert(r);
     if (rt != "void") ctx.value_types[r] = rt;
     return r;
 }
@@ -416,6 +417,7 @@ public:
                         c.emit = [fn, key](CodegenContext& cx, std::vector<llvm::Value*>& v) -> llvm::Value* {
                             llvm::Value* r = cx.builder.CreateCall(fn, v);
                             auto& rt = cx.func_ret[key];
+                            if (is_rc_type(rt)) cx.owned_values.insert(r);
                             if (rt != "void") cx.value_types[r] = rt;
                             return r;
                         };

@@ -1,14 +1,20 @@
-class Item { public: int id; Item(int i) { id = i; } }
+class Box { public: int n; Box(int x) { n = x; } }
+
+class Holder
+{
+public:
+    Box item;
+    Holder() { item = new Box(7); }
+    define get() -> Box { return item; }          // отдаём +1
+}
+
+define make(int x) -> Box { Box b = new Box(x); return b; }
 
 define main() -> int
 {
-    list<Item> l;
-    l.addend(new Item(1));         // список берёт единицу, свежую отпускаем
-    Item x = new Item(2);
-    l.addend(x);                   // +1
-    l.set(0, new Item(3));         // старый Item(1) освобождается
-    Item p = l.pop();              // владение уходит к p
-    writeln p.id;                  // 2
-    l.clear();                     // Item(3) освобождается
-    return 0;                      // p и x отпускают Item(2)
+    Box a = make(5);
+    Holder h;
+    Box b = h.get();
+    writeln a.n + b.n;      // 12
+    return 0;
 }

@@ -530,6 +530,7 @@ public:
                                                      + (mp->is_protected ? "protected" : "private") + "!");
                         llvm::Value* r = cx.builder.CreateCall(mp->fn, v);
                         if (mp->ret != "void") cx.value_types[r] = mp->ret;
+                        if (is_rc_type(cx.func_ret[name])) cx.owned_values.insert(r);
                         return r;
                     };
                     cands.push_back(std::move(c));
@@ -591,6 +592,7 @@ public:
 
         llvm::Value* r = ctx.builder.CreateCall(mi->fn, vals);
         if (mi->ret != "void") ctx.value_types[r] = mi->ret;
+        if (is_rc_type(ctx.func_ret[name])) ctx.owned_values.insert(r);
         return r;
     }
 
