@@ -66,7 +66,7 @@ public:
             right = coerceToType(right, fp_type, ctx.builder);
 
             if (op == "==") return ctx.builder.CreateFCmpOEQ(left, right);
-            if (op == "!=") return ctx.builder.CreateFCmpONE(left, right);
+            if (op == "!=") return ctx.builder.CreateFCmpUNE(left, right);
             if (op == "<")  return ctx.builder.CreateFCmpOLT(left, right);
             if (op == ">")  return ctx.builder.CreateFCmpOGT(left, right);
             if (op == "<=") return ctx.builder.CreateFCmpOLE(left, right);
@@ -79,11 +79,11 @@ public:
             std::string lt = type_of(ctx, left), rt = type_of(ctx, right);
             unsigned lw = left->getType()->getIntegerBitWidth();
             unsigned rw = right->getType()->getIntegerBitWidth();
-            unsigned w  = std::max(lw, rw);                     // здесь 32 не добавляем, как и раньше
+            unsigned w = std::max(lw, rw);
             bool un = (is_unsigned(lt) && lw == w) || (is_unsigned(rt) && rw == w);
 
             llvm::Type* wide = llvm::Type::getIntNTy(ctx.context, w);
-            left  = coerceToType(left,  wide, ctx.builder);
+            left = coerceToType(left, wide, ctx.builder);
             right = coerceToType(right, wide, ctx.builder);
 
             if (op == "==") return ctx.builder.CreateICmpEQ(left, right);
@@ -94,13 +94,16 @@ public:
             if (op == ">=") return un ? ctx.builder.CreateICmpUGE(left, right) : ctx.builder.CreateICmpSGE(left, right);
         }
 
-        if (op == "==") return ctx.builder.CreateICmpEQ(left, right);
-        if (op == "!=") return ctx.builder.CreateICmpNE(left, right);
-        if (op == "<")  return ctx.builder.CreateICmpSLT(left, right);
-        if (op == ">")  return ctx.builder.CreateICmpSGT(left, right);
-        if (op == "<=") return ctx.builder.CreateICmpSLE(left, right);
-        if (op == ">=") return ctx.builder.CreateICmpSGE(left, right);
-        throw std::runtime_error("Codegen for this conditional operator not implemented yet!");
+        if (left->getType()->isPointerTy() && right->getType()->isPointerTy())
+        {
+            std::string lt = type_of(ctx, left), rt = type_of(ctx, right);
+            if (lt == "string" || rt == "string")
+                throw std::runtime_error("Cannot compare '" + lt + "' and '" + rt + "'!");
+            if (op == "==") return ctx.builder.CreateICmpEQ(left, right);
+            if (op == "!=") return ctx.builder.CreateICmpNE(left, right);
+        }
+
+        throw std::runtime_error("Cannot compare '" + type_of(ctx, left) + "' and '" + type_of(ctx, right) + "'!");
     }
 
     llvm::Value* codegen_logical(CodegenContext& ctx) const

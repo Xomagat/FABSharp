@@ -902,6 +902,8 @@ public:
 
             llvm::Value* val = expression->codegen(context);
             std::string real = type_of(context, val);
+            if (real == "void")
+                throw std::runtime_error("Cannot declare a variable of type 'void'!");
             auto& b = context.builder;
 
             llvm::AllocaInst* alloc;
@@ -960,7 +962,7 @@ public:
                     llvm::Value* val = expression->is_null_literal()
                         ? llvm::Constant::getNullValue(g->gv->getValueType())
                         : expression->codegen_expected(context, g->type);
-                    if (!expression->is_null_literal()) check_class_assign(context, val, ft);
+                    if (!expression->is_null_literal()) check_class_assign(context, val, g->type);
                     raii_release_expr(context, *expression);
                     context.builder.CreateStore(coerceToType(val, g->gv->getValueType(), context.builder), g->gv);
                     return;

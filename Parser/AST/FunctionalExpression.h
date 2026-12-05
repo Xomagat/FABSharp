@@ -332,26 +332,13 @@ public:
                 if (auto* r = call_user_converted(context, q, args_values, arg_type_names))
                     return r;
 
-        std::vector<std::string> widened = arg_type_names;
-        bool changed = false;
-        for (auto& t : widened)
-            if (t == "int" || t == "short" || t == "long" || t == "float")
-            { t = "double"; changed = true; }
-
-        if (changed)
-        {
-            auto wIt = stdlib_symbols.find(mangle_name(name, widened));
-            if (wIt != stdlib_symbols.end())
-                return emit_stdlib_call(context, wIt->second, args_values);
-        }
+        if (auto* info = find_with_conversion(name, arg_type_names))
+            return emit_stdlib_call(context, *info, args_values);
 
         std::string sig = full_name + "(";
         for (size_t i = 0; i < arg_type_names.size(); ++i)
             sig += (i ? ", " : "") + arg_type_names[i];
         sig += ")";
-
-        if (auto* info = find_with_conversion(name, arg_type_names))
-            return emit_stdlib_call(context, *info, args_values);
 
         throw std::runtime_error("Unknown function or overload for codegen: " + sig);
     }

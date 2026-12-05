@@ -3,193 +3,136 @@
 //
 
 #define _NO_CRT_STDIO_INLINE
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <limits.h>
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <string_view>
 
-#include "../alloc.h"
+#include "fab_cpp.h"
 
 extern "C" void* fab_list_new_string();
 extern "C" void  fab_list_addend_string(void* l, const char* v);
 extern "C" void* fab_list_new_ptr();
 extern "C" void  fab_list_addend_ptr(void* l, void* v);
 
-enum JKind { J_NULL, J_BOOL, J_INT, J_DOUBLE, J_STRING, J_ARRAY, J_OBJECT };
+namespace
+{
 
-// One node = one JSON value. Fields are shared between kinds to keep the code simple.
+enum class JKind : int { Null, Bool, Int, Double, String, Array, Object };
+
+struct JNode;
+using JNodePtr = fab::UniquePtr<JNode>;
+
 struct JNode
 {
-    int       kind;
-    long long i;      // J_BOOL (0/1) and J_INT
-    double    d;      // J_DOUBLE
-    char*     s;      // J_STRING (malloc'ed, the node owns it)
-    JNode**   v;      // J_ARRAY items / J_OBJECT values
-    char**    k;      // J_OBJECT keys (malloc'ed), k[i] belongs to v[i]
-    int       len, cap;
+    JKind                     kind = JKind::Null;
+    long long                 i    = 0;
+    double                    d    = 0.0;
+    fab::CString              s{};
+    fab::Buffer<JNodePtr>     v{};
+    fab::Buffer<fab::CString> k{};
+
+    explicit JNode(JKind kd = JKind::Null) noexcept : kind(kd) {}
 };
 
-#define JN(h) ((JNode*)(h))
+char g_err[200] = "";
 
-static JNode g_null_node;                          // zero-initialized -> kind == J_NULL
-static thread_local char g_err[200] = "";
+inline JKind kind_of(void* h) noexcept { return h ? static_cast<JNode*>(h)->kind : JKind::Null; }
 
-static inline const char* S(const char* x) { return x ? x : ""; }
+JNodePtr node_new(JKind kind) { return fab::make_unique<JNode>(kind); }
 
-// A null handle (failed parse) is treated as a JSON null everywhere
-static inline int kind_of(void* h) { return h ? JN(h)->kind : J_NULL; }
-
-// Copy for the tree: malloc, because the tree is freed by node_free
-static char* dup_n(const char* s, size_t n)
+int obj_find(const JNode* o, std::string_view key) noexcept
 {
-    char* r = (char*)fab_xmalloc(n + 1);
-    memcpy(r, s, n);
-    r[n] = '\0';
-    return r;
-}
-
-// Copy for FAB# code: bump allocator, never freed (like all strings in the lib)
-static char* out_str(const char* s, size_t n)
-{
-    char* r = (char*)bump_alloc(n + 1);
-    memcpy(r, s, n);
-    r[n] = '\0';
-    return r;
-}
-
-static JNode* node_new(int kind)
-{
-    auto* n = (JNode*)fab_xmalloc(sizeof(JNode));
-    memset(n, 0, sizeof(JNode));
-    n->kind = kind;
-    return n;
-}
-
-static void node_free(JNode* n)
-{
-    if (!n) return;
-    if (n->kind == J_STRING) free(n->s);
-    if (n->kind == J_ARRAY || n->kind == J_OBJECT)
-    {
-        for (int i = 0; i < n->len; ++i)
-        {
-            node_free(n->v[i]);
-            if (n->kind == J_OBJECT) free(n->k[i]);
-        }
-        free(n->v);
-        free(n->k);
-    }
-    free(n);
-}
-
-// Room for `need` items (and keys, for an object)
-static void reserve(JNode* n, int need)
-{
-    if (need <= n->cap) return;
-    if (n->cap > INT_MAX / 2) fab_oom();
-    int c = n->cap ? n->cap * 2 : 4;
-    if (c < need) c = need;
-    n->v = (JNode**)fab_xrealloc(n->v, (size_t)c * sizeof(JNode*));
-    if (n->kind == J_OBJECT) n->k = (char**)fab_xrealloc(n->k, (size_t)c * sizeof(char*));
-    n->cap = c;
-}
-
-static void arr_push(JNode* a, JNode* x)
-{
-    reserve(a, a->len + 1);
-    a->v[a->len++] = x;
-}
-
-static int obj_find(const JNode* o, const char* key)
-{
-    for (int i = 0; i < o->len; ++i)
-        if (strcmp(o->k[i], key) == 0) return i;
+    for (std::size_t i = 0; i < o->k.size(); ++i)
+        if (std::string_view(o->k[i].get()) == key) return static_cast<int>(i);
     return -1;
 }
 
-// Takes ownership of x, the key is copied. An existing key is replaced.
-static void obj_put(JNode* o, const char* key, JNode* x)
+void arr_push(JNode* a, JNodePtr x)
 {
-    int e = obj_find(o, key);
-    if (e >= 0) { node_free(o->v[e]); o->v[e] = x; return; }
-    reserve(o, o->len + 1);
-    o->k[o->len] = dup_n(key, strlen(key));
-    o->v[o->len++] = x;
+    if (a->v.size() >= static_cast<std::size_t>(INT_MAX)) fab_oom();
+    a->v.push_back(std::move(x));
 }
 
-static void remove_idx(JNode* n, int i)
+void obj_put(JNode* o, std::string_view key, JNodePtr x)
 {
-    node_free(n->v[i]);
-    if (n->kind == J_OBJECT)
-    {
-        free(n->k[i]);
-        memmove(n->k + i, n->k + i + 1, (size_t)(n->len - i - 1) * sizeof(char*));
-    }
-    memmove(n->v + i, n->v + i + 1, (size_t)(n->len - i - 1) * sizeof(JNode*));
-    n->len--;
+    const int e = obj_find(o, key);
+    if (e >= 0) { o->v[static_cast<std::size_t>(e)] = std::move(x); return; }
+    if (o->v.size() >= static_cast<std::size_t>(INT_MAX)) fab_oom();
+    o->k.push_back(fab::heap_dup(key));
+    o->v.push_back(std::move(x));
 }
 
-static JNode* node_copy(const JNode* n)
+void remove_idx(JNode* n, std::size_t i)
 {
-    JNode* r = node_new(n->kind);
+    if (n->kind == JKind::Object) n->k.erase_at(i);
+    n->v.erase_at(i);
+}
+
+JNodePtr node_copy(const JNode* n)
+{
+    auto r = node_new(n->kind);
     r->i = n->i;
     r->d = n->d;
-    if (n->kind == J_STRING) r->s = dup_n(n->s, strlen(n->s));
-    if (n->kind == J_ARRAY || n->kind == J_OBJECT)
+    if (n->kind == JKind::String) r->s = fab::heap_dup(n->s ? n->s.get() : "");
+    if (n->kind == JKind::Array || n->kind == JKind::Object)
     {
-        reserve(r, n->len);
-        for (int i = 0; i < n->len; ++i)
+        r->v.reserve(n->v.size());
+        if (n->kind == JKind::Object) r->k.reserve(n->k.size());
+        for (std::size_t i = 0; i < n->v.size(); ++i)
         {
-            if (n->kind == J_OBJECT) r->k[i] = dup_n(n->k[i], strlen(n->k[i]));
-            r->v[i] = node_copy(n->v[i]);
+            if (n->kind == JKind::Object) r->k.push_back(fab::heap_dup(n->k[i].get()));
+            r->v.push_back(node_copy(n->v[i].get()));
         }
-        r->len = n->len;
     }
     return r;
 }
 
-// Deep equality. 1 == 1.0, the order of object keys does not matter.
-static bool node_eq(const JNode* a, const JNode* b)
+bool node_eq(const JNode* a, const JNode* b) noexcept
 {
     if (a == b) return true;
 
-    bool an = a->kind == J_INT || a->kind == J_DOUBLE;
-    bool bn = b->kind == J_INT || b->kind == J_DOUBLE;
+    const bool an = (a->kind == JKind::Int || a->kind == JKind::Double);
+    const bool bn = (b->kind == JKind::Int || b->kind == JKind::Double);
     if (an && bn)
     {
-        if (a->kind == J_INT && b->kind == J_INT) return a->i == b->i;
-        double x = a->kind == J_INT ? (double)a->i : a->d;
-        double y = b->kind == J_INT ? (double)b->i : b->d;
+        if (a->kind == JKind::Int && b->kind == JKind::Int) return a->i == b->i;
+        const double x = (a->kind == JKind::Int) ? static_cast<double>(a->i) : a->d;
+        const double y = (b->kind == JKind::Int) ? static_cast<double>(b->i) : b->d;
         return x == y;
     }
     if (a->kind != b->kind) return false;
 
     switch (a->kind)
     {
-    case J_NULL:   return true;
-    case J_BOOL:   return a->i == b->i;
-    case J_STRING: return strcmp(a->s, b->s) == 0;
-    case J_ARRAY:
-        if (a->len != b->len) return false;
-        for (int i = 0; i < a->len; ++i)
-            if (!node_eq(a->v[i], b->v[i])) return false;
+    case JKind::Null:   return true;
+    case JKind::Bool:   return a->i == b->i;
+    case JKind::String: return std::strcmp(a->s.get(), b->s.get()) == 0;
+    case JKind::Array:
+        if (a->v.size() != b->v.size()) return false;
+        for (std::size_t i = 0; i < a->v.size(); ++i)
+            if (!node_eq(a->v[i].get(), b->v[i].get())) return false;
         return true;
-    case J_OBJECT:
-        if (a->len != b->len) return false;
-        for (int i = 0; i < a->len; ++i)
+    case JKind::Object:
+        if (a->v.size() != b->v.size()) return false;
+        for (std::size_t i = 0; i < a->v.size(); ++i)
         {
-            int e = obj_find(b, a->k[i]);
-            if (e < 0 || !node_eq(a->v[i], b->v[e])) return false;
+            const int e = obj_find(b, a->k[i].get());
+            if (e < 0 || !node_eq(a->v[i].get(), b->v[static_cast<std::size_t>(e)].get())) return false;
         }
         return true;
+    default:
+        return false;
     }
-    return false;
 }
 
-// ---------- parser: recursive descent, strict RFC 8259 ----------
 struct JParser { const char* src; const char* p; int depth; };
 
-static bool fail(JParser& ps, const char* msg)
+bool fail(JParser& ps, const char* msg) noexcept
 {
     int line = 1, col = 1;
     for (const char* c = ps.src; c < ps.p; ++c)
@@ -197,23 +140,24 @@ static bool fail(JParser& ps, const char* msg)
         if (*c == '\n') { ++line; col = 1; }
         else ++col;
     }
-    snprintf(g_err, sizeof g_err, "json: line %d, column %d: %s", line, col, msg);
+    std::snprintf(g_err, sizeof(g_err), "json: line %d, column %d: %s", line, col, msg);
     return false;
 }
 
-static void skip_ws(JParser& ps)
+void skip_ws(JParser& ps) noexcept
 {
     while (*ps.p == ' ' || *ps.p == '\t' || *ps.p == '\n' || *ps.p == '\r') ++ps.p;
 }
 
-// 4 hex digits -> value, or -1. Stops at the first bad character, so it never reads past '\0'.
-static int hex4(const char* p)
+constexpr bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
+
+int hex4(const char* p) noexcept
 {
     int v = 0;
     for (int i = 0; i < 4; ++i)
     {
-        char c = p[i];
-        int d;
+        const char c = p[i];
+        int d = -1;
         if      (c >= '0' && c <= '9') d = c - '0';
         else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
         else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
@@ -223,94 +167,86 @@ static int hex4(const char* p)
     return v;
 }
 
-static size_t put_utf8(char* o, unsigned cp)
+std::size_t put_utf8(char* o, unsigned cp) noexcept
 {
-    if (cp < 0x80)  { o[0] = (char)cp; return 1; }
-    if (cp < 0x800) { o[0] = (char)(0xC0 | (cp >> 6)); o[1] = (char)(0x80 | (cp & 0x3F)); return 2; }
+    if (cp < 0x80)  { o[0] = static_cast<char>(cp); return 1; }
+    if (cp < 0x800) { o[0] = static_cast<char>(0xC0 | (cp >> 6)); o[1] = static_cast<char>(0x80 | (cp & 0x3F)); return 2; }
     if (cp < 0x10000)
     {
-        o[0] = (char)(0xE0 | (cp >> 12));
-        o[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
-        o[2] = (char)(0x80 | (cp & 0x3F));
+        o[0] = static_cast<char>(0xE0 | (cp >> 12));
+        o[1] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        o[2] = static_cast<char>(0x80 | (cp & 0x3F));
         return 3;
     }
-    o[0] = (char)(0xF0 | (cp >> 18));
-    o[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
-    o[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
-    o[3] = (char)(0x80 | (cp & 0x3F));
+    o[0] = static_cast<char>(0xF0 | (cp >> 18));
+    o[1] = static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+    o[2] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    o[3] = static_cast<char>(0x80 | (cp & 0x3F));
     return 4;
 }
 
-// ps.p stands on the opening quote. On success: *out is a malloc'ed string, ps.p is after the closing quote.
-static bool parse_string(JParser& ps, char** out)
+bool parse_string(JParser& ps, fab::CString& out)
 {
     const char* q = ps.p + 1;
-
-    // The decoded text is never longer than the raw text, so one buffer is enough
     const char* e = q;
     while (*e && *e != '"') { if (*e == '\\' && e[1]) ++e; ++e; }
     if (*e != '"') { ps.p = e; return fail(ps, "unterminated string"); }
 
-    char* buf = (char*)fab_xmalloc((size_t)(e - q) + 1);
-    size_t n = 0;
-    auto bad = [&](const char* at, const char* msg) { free(buf); ps.p = at; return fail(ps, msg); };
+    fab::CString buf(static_cast<char*>(fab::checked_malloc(static_cast<std::size_t>(e - q) + 1)));
+    std::size_t n = 0;
+    auto bad = [&](const char* at, const char* msg) { ps.p = at; return fail(ps, msg); };
 
     while (*q != '"')
     {
-        unsigned char c = (unsigned char)*q;
+        const auto c = static_cast<unsigned char>(*q);
         if (c < 0x20) return bad(q, "control character in a string (write \\n, \\t, ...)");
-        if (c != '\\') { buf[n++] = (char)c; ++q; continue; }
+        if (c != '\\') { buf.get()[n++] = static_cast<char>(c); ++q; continue; }
 
-        ++q;                                           // the character after the backslash
+        ++q;
         switch (*q)
         {
-        case '"':  buf[n++] = '"';  ++q; break;
-        case '\\': buf[n++] = '\\'; ++q; break;
-        case '/':  buf[n++] = '/';  ++q; break;
-        case 'b':  buf[n++] = '\b'; ++q; break;
-        case 'f':  buf[n++] = '\f'; ++q; break;
-        case 'n':  buf[n++] = '\n'; ++q; break;
-        case 'r':  buf[n++] = '\r'; ++q; break;
-        case 't':  buf[n++] = '\t'; ++q; break;
+        case '"':  buf.get()[n++] = '"';  ++q; break;
+        case '\\': buf.get()[n++] = '\\'; ++q; break;
+        case '/':  buf.get()[n++] = '/';  ++q; break;
+        case 'b':  buf.get()[n++] = '\b'; ++q; break;
+        case 'f':  buf.get()[n++] = '\f'; ++q; break;
+        case 'n':  buf.get()[n++] = '\n'; ++q; break;
+        case 'r':  buf.get()[n++] = '\r'; ++q; break;
+        case 't':  buf.get()[n++] = '\t'; ++q; break;
         case 'u':
         {
-            int u = hex4(q + 1);
+            const int u = hex4(q + 1);
             if (u < 0) return bad(q, "bad \\u escape");
             q += 5;
-            unsigned cp = (unsigned)u;
-
-            if (cp >= 0xD800 && cp <= 0xDBFF)          // high surrogate: the low one must follow
+            unsigned cp = static_cast<unsigned>(u);
+            if (cp >= 0xD800 && cp <= 0xDBFF)
             {
-                int lo = (q[0] == '\\' && q[1] == 'u') ? hex4(q + 2) : -1;
+                const int lo = (q[0] == '\\' && q[1] == 'u') ? hex4(q + 2) : -1;
                 if (lo < 0xDC00 || lo > 0xDFFF) return bad(q, "lone surrogate in a \\u escape");
-                cp = 0x10000 + ((cp - 0xD800) << 10) + ((unsigned)lo - 0xDC00);
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (static_cast<unsigned>(lo) - 0xDC00);
                 q += 6;
             }
             else if (cp >= 0xDC00 && cp <= 0xDFFF)
                 return bad(q, "lone surrogate in a \\u escape");
 
             if (cp == 0) return bad(q, "\\u0000 is not supported: a FAB# string ends at the zero byte");
-            n += put_utf8(buf + n, cp);
+            n += put_utf8(buf.get() + n, cp);
             break;
         }
         default: return bad(q, "unknown escape sequence");
         }
     }
-
-    buf[n] = '\0';
+    buf.get()[n] = '\0';
     ps.p = q + 1;
-    *out = buf;
+    out = std::move(buf);
     return true;
 }
 
-static inline bool is_digit(char c) { return c >= '0' && c <= '9'; }
-
-static bool parse_number(JParser& ps, JNode** out)
+bool parse_number(JParser& ps, JNodePtr& out)
 {
     const char* s = ps.p;
     const char* p = s;
 
-    // JSON grammar: -? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?
     if (*p == '-') ++p;
     if (*p == '0') ++p;
     else if (*p >= '1' && *p <= '9') while (is_digit(*p)) ++p;
@@ -335,447 +271,441 @@ static bool parse_number(JParser& ps, JNode** out)
     if (is_int)
     {
         const char* d = s;
-        bool neg = (*d == '-');
+        const bool neg = (*d == '-');
         if (neg) ++d;
 
         unsigned long long m = 0;
         bool over = false;
         for (; d < p; ++d)
         {
-            unsigned dg = (unsigned)(*d - '0');
+            const unsigned dg = static_cast<unsigned>(*d - '0');
             if (m > (ULLONG_MAX - dg) / 10) { over = true; break; }
             m = m * 10 + dg;
         }
         if (!over && (neg ? m <= 9223372036854775808ULL : m <= 9223372036854775807ULL))
         {
-            JNode* n = node_new(J_INT);
-            n->i = neg ? (long long)(0ULL - m) : (long long)m;
-            *out = n;
+            auto n = node_new(JKind::Int);
+            n->i = neg ? static_cast<long long>(0ULL - m) : static_cast<long long>(m);
+            out = std::move(n);
             return true;
         }
-        // does not fit into long long: fall through and keep it as a double
     }
 
-    // strtod gets a copy of exactly the validated text: on the original it could eat "0x1F" or "inf"
-    char* tmp = dup_n(s, (size_t)(p - s));
-    double v = strtod(tmp, nullptr);
-    free(tmp);
-    if (v - v != 0.0) { ps.p = s; return fail(ps, "number is out of range"); }
+    fab::CString tmp = fab::heap_dup(std::string_view(s, static_cast<std::size_t>(p - s)));
+    const double v = fab::strtod_c(tmp.get(), nullptr);
+    if ((v - v) != 0.0) { ps.p = s; return fail(ps, "number is out of range"); }
 
-    JNode* n = node_new(J_DOUBLE);
+    auto n = node_new(JKind::Double);
     n->d = v;
-    *out = n;
+    out = std::move(n);
     return true;
 }
 
-static bool parse_value(JParser& ps, JNode** out);
+bool parse_value(JParser& ps, JNodePtr& out);
 
-static bool parse_array(JParser& ps, JNode** out)
+bool parse_array(JParser& ps, JNodePtr& out)
 {
     if (++ps.depth > 512) return fail(ps, "nesting is too deep (limit is 512)");
-    ++ps.p;                                            // '['
-    JNode* a = node_new(J_ARRAY);
+    ++ps.p;
+    auto a = node_new(JKind::Array);
 
     skip_ws(ps);
     if (*ps.p == ']') ++ps.p;
     else for (;;)
     {
-        JNode* x;
-        if (!parse_value(ps, &x)) { node_free(a); return false; }
-        arr_push(a, x);
+        JNodePtr x;
+        if (!parse_value(ps, x)) return false;
+        arr_push(a.get(), std::move(x));
 
         skip_ws(ps);
         if (*ps.p == ',') { ++ps.p; continue; }
         if (*ps.p == ']') { ++ps.p; break; }
-        node_free(a);
         return fail(ps, "',' or ']' expected");
     }
-
     --ps.depth;
-    *out = a;
+    out = std::move(a);
     return true;
 }
 
-static bool parse_object(JParser& ps, JNode** out)
+bool parse_object(JParser& ps, JNodePtr& out)
 {
     if (++ps.depth > 512) return fail(ps, "nesting is too deep (limit is 512)");
-    ++ps.p;                                            // '{'
-    JNode* o = node_new(J_OBJECT);
+    ++ps.p;
+    auto o = node_new(JKind::Object);
 
     skip_ws(ps);
     if (*ps.p == '}') ++ps.p;
     else for (;;)
     {
         skip_ws(ps);
-        if (*ps.p != '"') { node_free(o); return fail(ps, "string key expected"); }
+        if (*ps.p != '"') return fail(ps, "string key expected");
 
-        char* key;
-        if (!parse_string(ps, &key)) { node_free(o); return false; }
+        fab::CString key;
+        if (!parse_string(ps, key)) return false;
 
         skip_ws(ps);
-        if (*ps.p != ':') { free(key); node_free(o); return fail(ps, "':' expected"); }
+        if (*ps.p != ':') return fail(ps, "':' expected");
         ++ps.p;
 
-        JNode* x;
-        if (!parse_value(ps, &x)) { free(key); node_free(o); return false; }
-        obj_put(o, key, x);                            // duplicate keys: the last one wins
-        free(key);
+        JNodePtr x;
+        if (!parse_value(ps, x)) return false;
+        obj_put(o.get(), key.get(), std::move(x));
 
         skip_ws(ps);
         if (*ps.p == ',') { ++ps.p; continue; }
         if (*ps.p == '}') { ++ps.p; break; }
-        node_free(o);
         return fail(ps, "',' or '}' expected");
     }
-
     --ps.depth;
-    *out = o;
+    out = std::move(o);
     return true;
 }
 
-static bool parse_value(JParser& ps, JNode** out)
+bool parse_value(JParser& ps, JNodePtr& out)
 {
     skip_ws(ps);
-    char c = *ps.p;
+    const char c = *ps.p;
 
     if (c == '{') return parse_object(ps, out);
     if (c == '[') return parse_array(ps, out);
-
     if (c == '"')
     {
-        char* s;
-        if (!parse_string(ps, &s)) return false;
-        JNode* n = node_new(J_STRING);
-        n->s = s;
-        *out = n;
+        fab::CString s;
+        if (!parse_string(ps, s)) return false;
+        auto n = node_new(JKind::String);
+        n->s = std::move(s);
+        out = std::move(n);
         return true;
     }
     if (c == '-' || is_digit(c)) return parse_number(ps, out);
 
-    if (strncmp(ps.p, "true", 4) == 0)  { ps.p += 4; *out = node_new(J_BOOL); (*out)->i = 1; return true; }
-    if (strncmp(ps.p, "false", 5) == 0) { ps.p += 5; *out = node_new(J_BOOL); return true; }
-    if (strncmp(ps.p, "null", 4) == 0)  { ps.p += 4; *out = node_new(J_NULL); return true; }
+    if (std::strncmp(ps.p, "true", 4) == 0)  { ps.p += 4; out = node_new(JKind::Bool); out->i = 1; return true; }
+    if (std::strncmp(ps.p, "false", 5) == 0) { ps.p += 5; out = node_new(JKind::Bool); return true; }
+    if (std::strncmp(ps.p, "null", 4) == 0)  { ps.p += 4; out = node_new(JKind::Null); return true; }
 
     return fail(ps, c == '\0' ? "unexpected end of text" : "unexpected character");
 }
 
-// ---------- writer ----------
-struct Buf { char* d; size_t len, cap; };
-
-static void b_reserve(Buf& b, size_t add)
+void put_quoted(fab::StringBuilder& sb, std::string_view sv)
 {
-    if (b.len + add + 1 <= b.cap) return;
-    size_t c = b.cap ? b.cap : 128;
-    while (c < b.len + add + 1) c *= 2;
-    b.d = (char*)fab_xrealloc(b.d, c);
-    b.cap = c;
-}
-static void b_put(Buf& b, const char* s, size_t n) { b_reserve(b, n); memcpy(b.d + b.len, s, n); b.len += n; }
-static void b_ch(Buf& b, char c)                   { b_put(b, &c, 1); }
-
-static void put_quoted(Buf& b, const char* s)
-{
-    b_ch(b, '"');
-    const char* run = s;                               // start of the part that needs no escaping
-    for (const char* p = s; ; ++p)
+    sb.push_back('"');
+    const char* run = sv.data();
+    const char* end = sv.data() + sv.size();
+    for (const char* p = sv.data(); ; ++p)
     {
-        unsigned char c = (unsigned char)*p;
-        if (c >= 0x20 && c != '"' && c != '\\') continue;
+        const unsigned char c = (p < end) ? static_cast<unsigned char>(*p) : 0;
+        if (p < end && c >= 0x20 && c != '"' && c != '\\') continue;
 
-        b_put(b, run, (size_t)(p - run));
-        if (c == 0) break;
+        if (p > run) sb.append(std::string_view(run, static_cast<std::size_t>(p - run)));
+        if (p == end) break;
 
         switch (c)
         {
-        case '"':  b_put(b, "\\\"", 2); break;
-        case '\\': b_put(b, "\\\\", 2); break;
-        case '\n': b_put(b, "\\n", 2);  break;
-        case '\r': b_put(b, "\\r", 2);  break;
-        case '\t': b_put(b, "\\t", 2);  break;
-        case '\b': b_put(b, "\\b", 2);  break;
-        case '\f': b_put(b, "\\f", 2);  break;
+        case '"':  sb.append("\\\""); break;
+        case '\\': sb.append("\\\\"); break;
+        case '\n': sb.append("\\n");  break;
+        case '\r': sb.append("\\r");  break;
+        case '\t': sb.append("\\t");  break;
+        case '\b': sb.append("\\b");  break;
+        case '\f': sb.append("\\f");  break;
         default:
         {
             char t[8];
-            snprintf(t, sizeof t, "\\u%04x", c);
-            b_put(b, t, 6);
+            std::snprintf(t, sizeof(t), "\\u%04x", c);
+            sb.append(std::string_view(t, 6));
         }
         }
         run = p + 1;
     }
-    b_ch(b, '"');
+    sb.push_back('"');
 }
 
-// The shortest text that reads back to the same double: 15, 16 or 17 digits
-static void put_double(Buf& b, double v)
+void put_double(fab::StringBuilder& sb, double v)
 {
-    if (v != v || v - v != 0.0) { b_put(b, "null", 4); return; }   // JSON has no NaN / inf
+    if ((v - v) != 0.0) { sb.append("null"); return; }
 
-    char t[40];
+    char t[48];
     int n = 0;
     for (int prec = 15; prec <= 17; ++prec)
     {
-        n = snprintf(t, sizeof t, "%.*g", prec, v);
-        if (strtod(t, nullptr) == v) break;
+        char fmt[8];
+        std::snprintf(fmt, sizeof(fmt), "%%.%dg", prec);
+        n = fab::format_fp_c(t, sizeof(t), fmt, v);
+        t[n] = '\0';
+        if (fab::strtod_c(t, nullptr) == v) break;
     }
     bool plain = true;
     for (int i = 0; i < n; ++i)
-        if (t[i] == '.' || t[i] == 'e' || t[i] == 'E') plain = false;
+        if (t[i] == '.' || t[i] == 'e' || t[i] == 'E') { plain = false; break; }
 
-    b_put(b, t, (size_t)n);
-    if (plain) b_put(b, ".0", 2);                      // 3.0 stays a double after a round trip
+    sb.append(std::string_view(t, static_cast<std::size_t>(n)));
+    if (plain) sb.append(".0");
 }
 
-static void put_nl(Buf& b, int indent, int level)
+void put_nl(fab::StringBuilder& sb, int indent, int level)
 {
     if (indent <= 0) return;
-    b_ch(b, '\n');
-    size_t n = (size_t)indent * (size_t)level;
-    b_reserve(b, n);
-    memset(b.d + b.len, ' ', n);
-    b.len += n;
+    sb.push_back('\n');
+    sb.append_fill(' ', static_cast<std::size_t>(indent) * static_cast<std::size_t>(level));
 }
 
-static void write_node(Buf& b, const JNode* n, int indent, int level)
+void write_node(fab::StringBuilder& sb, const JNode* n, int indent, int level)
 {
     switch (n->kind)
     {
-    case J_NULL:   b_put(b, "null", 4); break;
-    case J_BOOL:   if (n->i) b_put(b, "true", 4); else b_put(b, "false", 5); break;
-    case J_INT:
+    case JKind::Null: sb.append("null"); break;
+    case JKind::Bool: sb.append(n->i ? "true" : "false"); break;
+    case JKind::Int:
     {
         char t[24];
-        int k = snprintf(t, sizeof t, "%lld", n->i);
-        b_put(b, t, (size_t)k);
+        const int k = std::snprintf(t, sizeof(t), "%lld", n->i);
+        if (k > 0) sb.append(std::string_view(t, static_cast<std::size_t>(k)));
         break;
     }
-    case J_DOUBLE: put_double(b, n->d); break;
-    case J_STRING: put_quoted(b, n->s); break;
-
-    case J_ARRAY:
-        if (n->len == 0) { b_put(b, "[]", 2); break; }
-        b_ch(b, '[');
-        for (int i = 0; i < n->len; ++i)
+    case JKind::Double: put_double(sb, n->d); break;
+    case JKind::String: put_quoted(sb, n->s ? n->s.get() : ""); break;
+    case JKind::Array:
+        if (n->v.empty()) { sb.append("[]"); break; }
+        sb.push_back('[');
+        for (std::size_t i = 0; i < n->v.size(); ++i)
         {
-            if (i) b_ch(b, ',');
-            put_nl(b, indent, level + 1);
-            write_node(b, n->v[i], indent, level + 1);
+            if (i) sb.push_back(',');
+            put_nl(sb, indent, level + 1);
+            write_node(sb, n->v[i].get(), indent, level + 1);
         }
-        put_nl(b, indent, level);
-        b_ch(b, ']');
+        put_nl(sb, indent, level);
+        sb.push_back(']');
         break;
-
-    case J_OBJECT:
-        if (n->len == 0) { b_put(b, "{}", 2); break; }
-        b_ch(b, '{');
-        for (int i = 0; i < n->len; ++i)
+    case JKind::Object:
+        if (n->v.empty()) { sb.append("{}"); break; }
+        sb.push_back('{');
+        for (std::size_t i = 0; i < n->v.size(); ++i)
         {
-            if (i) b_ch(b, ',');
-            put_nl(b, indent, level + 1);
-            put_quoted(b, n->k[i]);
-            b_ch(b, ':');
-            if (indent > 0) b_ch(b, ' ');
-            write_node(b, n->v[i], indent, level + 1);
+            if (i) sb.push_back(',');
+            put_nl(sb, indent, level + 1);
+            put_quoted(sb, n->k[i].get());
+            sb.push_back(':');
+            if (indent > 0) sb.push_back(' ');
+            write_node(sb, n->v[i].get(), indent, level + 1);
         }
-        put_nl(b, indent, level);
-        b_ch(b, '}');
+        put_nl(sb, indent, level);
+        sb.push_back('}');
         break;
     }
 }
 
-static int clamp_indent(int x) { return x < 0 ? 0 : (x > 16 ? 16 : x); }
+constexpr int clamp_indent(int x) noexcept { return std::clamp(x, 0, 16); }
 
-static const char* dump(const JNode* n, int indent)
+const char* dump(const JNode* n, int indent)
 {
-    Buf b{};
-    write_node(b, n ? n : &g_null_node, clamp_indent(indent), 0);
-    b_reserve(b, 0);
-    char* r = out_str(b.d, b.len);
-    free(b.d);
-    return r;
+    fab::StringBuilder sb(128);
+    const JNode null_node{JKind::Null};
+    write_node(sb, n ? n : &null_node, clamp_indent(indent), 0);
+    return sb.to_bump();
 }
 
-// ---------- exports: create ----------
-extern "C" void* fab_json_object() { return node_new(J_OBJECT); }
-extern "C" void* fab_json_array()  { return node_new(J_ARRAY); }
-extern "C" void* fab_json_null()   { return node_new(J_NULL); }
-
-// Bool arrives from the compiler as i1: the upper bits are not defined, so mask with & 1
-extern "C" void* fab_json_from_bool(unsigned char x)  { auto* n = node_new(J_BOOL);   n->i = x & 1; return n; }
-extern "C" void* fab_json_from_int(int x)             { auto* n = node_new(J_INT);    n->i = x;     return n; }
-extern "C" void* fab_json_from_long(long long x)      { auto* n = node_new(J_INT);    n->i = x;     return n; }
-extern "C" void* fab_json_from_double(double x)       { auto* n = node_new(J_DOUBLE); n->d = x;     return n; }
-extern "C" void* fab_json_from_str(const char* s)
+bool as_ll(void* h, long long& out) noexcept
 {
-    auto* n = node_new(J_STRING);
-    n->s = dup_n(S(s), strlen(S(s)));
-    return n;
-}
-
-extern "C" void fab_json_free(void* h) { node_free(JN(h)); }
-
-// ---------- parse / load / save ----------
-extern "C" void* fab_json_parse(const char* text)
-{
-    text = S(text);
-    if ((unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
-        text += 3;                                     // UTF-8 BOM, Windows editors like to add it
-
-    JParser ps{text, text, 0};
-    JNode* root;
-    if (!parse_value(ps, &root)) return nullptr;
-
-    skip_ws(ps);
-    if (*ps.p) { node_free(root); fail(ps, "unexpected text after the value"); return nullptr; }
-
-    g_err[0] = '\0';
-    return root;
-}
-
-extern "C" bool fab_json_valid(const char* text)
-{
-    void* r = fab_json_parse(text);
-    node_free(JN(r));
-    return r != nullptr;
-}
-
-extern "C" const char* fab_json_error() { return out_str(g_err, strlen(g_err)); }
-
-extern "C" void* fab_json_load(const char* path)
-{
-    FILE* f = fopen(S(path), "rb");
-    if (!f) { snprintf(g_err, sizeof g_err, "json: cannot open '%s'", S(path)); return nullptr; }
-
-    size_t cap = 4096, len = 0;
-    char* buf = (char*)fab_xmalloc(cap);
-    for (;;)
+    if (kind_of(h) == JKind::Int) { out = static_cast<JNode*>(h)->i; return true; }
+    if (kind_of(h) == JKind::Double)
     {
-        if (len + 1 >= cap) { cap *= 2; buf = (char*)fab_xrealloc(buf, cap); }
-        size_t n = fread(buf + len, 1, cap - len - 1, f);
-        if (n == 0) break;
-        len += n;
-    }
-    fclose(f);
-    buf[len] = '\0';
-
-    void* r = fab_json_parse(buf);
-    free(buf);
-    return r;
-}
-
-extern "C" bool fab_json_save(void* h, const char* path, int indent)
-{
-    Buf b{};
-    indent = clamp_indent(indent);
-    write_node(b, h ? JN(h) : &g_null_node, indent, 0);
-    if (indent > 0) b_ch(b, '\n');
-
-    FILE* f = fopen(S(path), "wb");
-    if (!f) { free(b.d); snprintf(g_err, sizeof g_err, "json: cannot write '%s'", S(path)); return false; }
-    bool ok = fwrite(b.d, 1, b.len, f) == b.len;
-    if (fclose(f) != 0) ok = false;
-    free(b.d);
-    return ok;
-}
-
-extern "C" const char* fab_json_quote(const char* s)
-{
-    Buf b{};
-    put_quoted(b, S(s));
-    b_reserve(b, 0);
-    char* r = out_str(b.d, b.len);
-    free(b.d);
-    return r;
-}
-
-// ---------- kind ----------
-extern "C" bool fab_json_is_valid(void* h)  { return h != nullptr; }   // false only after a failed parse
-extern "C" bool fab_json_is_null(void* h)   { return kind_of(h) == J_NULL; }
-extern "C" bool fab_json_is_bool(void* h)   { return kind_of(h) == J_BOOL; }
-extern "C" bool fab_json_is_int(void* h)    { return kind_of(h) == J_INT; }
-extern "C" bool fab_json_is_double(void* h) { return kind_of(h) == J_DOUBLE; }
-extern "C" bool fab_json_is_number(void* h) { int k = kind_of(h); return k == J_INT || k == J_DOUBLE; }
-extern "C" bool fab_json_is_string(void* h) { return kind_of(h) == J_STRING; }
-extern "C" bool fab_json_is_array(void* h)  { return kind_of(h) == J_ARRAY; }
-extern "C" bool fab_json_is_object(void* h) { return kind_of(h) == J_OBJECT; }
-
-extern "C" const char* fab_json_type(void* h)
-{
-    static const char* T[] = {"null", "bool", "int", "double", "string", "array", "object"};
-    return T[kind_of(h)];
-}
-
-// ---------- values ----------
-static bool as_ll(void* h, long long* out)
-{
-    if (kind_of(h) == J_INT) { *out = JN(h)->i; return true; }
-    if (kind_of(h) == J_DOUBLE)
-    {
-        double d = JN(h)->d;
-        if (d != d) return false;
-        if (d >= 9223372036854775807.0)       *out = LLONG_MAX;
-        else if (d <= -9223372036854775808.0) *out = LLONG_MIN;
-        else                                  *out = (long long)d;   // truncation, like cast<int>
+        const double d = static_cast<JNode*>(h)->d;
+        if (fab::is_nan(d)) return false;
+        if (d >= 9223372036854775807.0)       out = LLONG_MAX;
+        else if (d <= -9223372036854775808.0) out = LLONG_MIN;
+        else                                  out = static_cast<long long>(d);
         return true;
     }
     return false;
 }
 
+bool put_obj(void* h, const char* key, JNodePtr x)
+{
+    if (kind_of(h) != JKind::Object) return false;
+    obj_put(static_cast<JNode*>(h), fab::safe_sv(key), std::move(x));
+    return true;
+}
+
+bool put_arr(void* h, JNodePtr x)
+{
+    if (kind_of(h) != JKind::Array) return false;
+    arr_push(static_cast<JNode*>(h), std::move(x));
+    return true;
+}
+
+JNodePtr copy_of(void* v) { return v ? node_copy(static_cast<JNode*>(v)) : node_new(JKind::Null); }
+
+} // namespace
+
+extern "C" void* fab_json_object() { return node_new(JKind::Object).release(); }
+extern "C" void* fab_json_array()  { return node_new(JKind::Array).release(); }
+extern "C" void* fab_json_null()   { return node_new(JKind::Null).release(); }
+
+extern "C" void* fab_json_from_bool(unsigned char x) { auto n = node_new(JKind::Bool);   n->i = x & 1u; return n.release(); }
+extern "C" void* fab_json_from_int(int x)            { auto n = node_new(JKind::Int);    n->i = x;      return n.release(); }
+extern "C" void* fab_json_from_long(long long x)     { auto n = node_new(JKind::Int);    n->i = x;      return n.release(); }
+extern "C" void* fab_json_from_double(double x)      { auto n = node_new(JKind::Double); n->d = x;      return n.release(); }
+extern "C" void* fab_json_from_str(const char* s)
+{
+    auto n = node_new(JKind::String);
+    n->s = fab::heap_dup(fab::safe_sv(s));
+    return n.release();
+}
+
+extern "C" void fab_json_free(void* h) { JNodePtr guard(static_cast<JNode*>(h)); }
+
+extern "C" void* fab_json_parse(const char* text)
+{
+    text = fab::safe_cstr(text);
+    if (static_cast<unsigned char>(text[0]) == 0xEF &&
+        static_cast<unsigned char>(text[1]) == 0xBB &&
+        static_cast<unsigned char>(text[2]) == 0xBF)
+        text += 3;
+
+    JParser ps{text, text, 0};
+    JNodePtr root;
+    if (!parse_value(ps, root)) return nullptr;
+
+    skip_ws(ps);
+    if (*ps.p) { fail(ps, "unexpected text after the value"); return nullptr; }
+
+    g_err[0] = '\0';
+    return root.release();
+}
+
+extern "C" bool fab_json_valid(const char* text)
+{
+    JNodePtr r(static_cast<JNode*>(fab_json_parse(text)));
+    return r != nullptr;
+}
+
+extern "C" const char* fab_json_error() { return fab::bump_dup(g_err); }
+
+extern "C" void* fab_json_load(const char* path)
+{
+    const char* p = fab::safe_cstr(path);
+    fab::FilePtr f(std::fopen(p, "rb"));
+    if (!f) { std::snprintf(g_err, sizeof(g_err), "json: cannot open '%s'", p); return nullptr; }
+
+    fab::StringBuilder sb(4096);
+    char chunk[2048];
+    for (;;)
+    {
+        const std::size_t n = std::fread(chunk, 1, sizeof(chunk), f.get());
+        if (n > 0) sb.append(std::string_view(chunk, n));
+        if (n < sizeof(chunk))
+        {
+            if (std::ferror(f.get()))
+            {
+                std::snprintf(g_err, sizeof(g_err), "json: read error on '%s'", p);
+                return nullptr;
+            }
+            break;
+        }
+    }
+    return fab_json_parse(sb.c_str());
+}
+
+extern "C" bool fab_json_save(void* h, const char* path, int indent)
+{
+    const char* p = fab::safe_cstr(path);
+    fab::StringBuilder sb(128);
+    indent = clamp_indent(indent);
+    const JNode null_node{JKind::Null};
+    write_node(sb, h ? static_cast<JNode*>(h) : &null_node, indent, 0);
+    if (indent > 0) sb.push_back('\n');
+
+    fab::FilePtr f(std::fopen(p, "wb"));
+    if (!f) { std::snprintf(g_err, sizeof(g_err), "json: cannot write '%s'", p); return false; }
+    bool ok = std::fwrite(sb.c_str(), 1, sb.size(), f.get()) == sb.size();
+    if (std::fclose(f.release()) != 0) ok = false;
+    return ok;
+}
+
+extern "C" const char* fab_json_quote(const char* s)
+{
+    fab::StringBuilder sb(64);
+    put_quoted(sb, fab::safe_sv(s));
+    return sb.to_bump();
+}
+
+extern "C" bool fab_json_is_valid(void* h)  { return h != nullptr; }
+extern "C" bool fab_json_is_null(void* h)   { return kind_of(h) == JKind::Null; }
+extern "C" bool fab_json_is_bool(void* h)   { return kind_of(h) == JKind::Bool; }
+extern "C" bool fab_json_is_int(void* h)    { return kind_of(h) == JKind::Int; }
+extern "C" bool fab_json_is_double(void* h) { return kind_of(h) == JKind::Double; }
+extern "C" bool fab_json_is_number(void* h) { const auto k = kind_of(h); return k == JKind::Int || k == JKind::Double; }
+extern "C" bool fab_json_is_string(void* h) { return kind_of(h) == JKind::String; }
+extern "C" bool fab_json_is_array(void* h)  { return kind_of(h) == JKind::Array; }
+extern "C" bool fab_json_is_object(void* h) { return kind_of(h) == JKind::Object; }
+
+extern "C" const char* fab_json_type(void* h)
+{
+    static constexpr const char* T[] = {"null", "bool", "int", "double", "string", "array", "object"};
+    return T[static_cast<int>(kind_of(h))];
+}
+
 extern "C" const char* fab_json_as_str(void* h, const char* fb)
 {
-    if (kind_of(h) == J_STRING) return out_str(JN(h)->s, strlen(JN(h)->s));
-    return S(fb);
+    if (kind_of(h) == JKind::String)
+    {
+        auto* n = static_cast<JNode*>(h);
+        return fab::bump_dup(n->s ? n->s.get() : "");
+    }
+    return fab::safe_cstr(fb);
 }
+
 extern "C" long long fab_json_as_long(void* h, long long fb)
 {
-    long long v;
-    return as_ll(h, &v) ? v : fb;
+    long long v = 0;
+    return as_ll(h, v) ? v : fb;
 }
+
 extern "C" int fab_json_as_int(void* h, int fb)
 {
-    long long v;
-    if (!as_ll(h, &v)) return fb;
-    return v > INT_MAX ? INT_MAX : (v < INT_MIN ? INT_MIN : (int)v);
+    long long v = 0;
+    if (!as_ll(h, v)) return fb;
+    return static_cast<int>(std::clamp<long long>(v, INT_MIN, INT_MAX));
 }
+
 extern "C" double fab_json_as_double(void* h, double fb)
 {
-    if (kind_of(h) == J_INT)    return (double)JN(h)->i;
-    if (kind_of(h) == J_DOUBLE) return JN(h)->d;
+    if (kind_of(h) == JKind::Int)    return static_cast<double>(static_cast<JNode*>(h)->i);
+    if (kind_of(h) == JKind::Double) return static_cast<JNode*>(h)->d;
     return fb;
 }
+
 extern "C" bool fab_json_as_bool(void* h, unsigned char fb)
 {
-    if (kind_of(h) == J_BOOL) return JN(h)->i != 0;
-    return (fb & 1) != 0;
+    if (kind_of(h) == JKind::Bool) return static_cast<JNode*>(h)->i != 0;
+    return (fb & 1u) != 0;
 }
 
-// ---------- access ----------
-// The "ref" prefix matters: the compiler must NOT free what these return (see the patch below)
 extern "C" void* fab_json_ref_key(void* h, const char* key)
 {
-    if (kind_of(h) != J_OBJECT) return nullptr;
-    int e = obj_find(JN(h), S(key));
-    return e >= 0 ? JN(h)->v[e] : nullptr;
+    if (kind_of(h) != JKind::Object) return nullptr;
+    auto* n = static_cast<JNode*>(h);
+    const int e = obj_find(n, fab::safe_sv(key));
+    return e >= 0 ? n->v[static_cast<std::size_t>(e)].get() : nullptr;
 }
 
-// Array element, or the i-th value of an object (in insertion order)
 extern "C" void* fab_json_ref_index(void* h, int i)
 {
-    int k = kind_of(h);
-    if ((k != J_ARRAY && k != J_OBJECT) || i < 0 || i >= JN(h)->len) return nullptr;
-    return JN(h)->v[i];
+    const auto k = kind_of(h);
+    if (k != JKind::Array && k != JKind::Object) return nullptr;
+    auto* n = static_cast<JNode*>(h);
+    if (i < 0 || static_cast<std::size_t>(i) >= n->v.size()) return nullptr;
+    return n->v[static_cast<std::size_t>(i)].get();
 }
 
-// "user.tags[2].name": keys through '.', array indexes through [n]
 extern "C" void* fab_json_ref_path(void* h, const char* path)
 {
-    JNode* cur = JN(h);
-    const char* p = S(path);
+    auto* cur = static_cast<JNode*>(h);
+    const char* p = fab::safe_cstr(path);
 
     while (cur && *p)
     {
         if (*p == '.') { ++p; continue; }
-
         if (*p == '[')
         {
             ++p;
@@ -784,22 +714,17 @@ extern "C" void* fab_json_ref_path(void* h, const char* path)
             while (is_digit(*p)) { idx = idx * 10 + (*p - '0'); if (idx > INT_MAX) return nullptr; ++p; }
             if (*p != ']') return nullptr;
             ++p;
-            if (cur->kind != J_ARRAY || idx >= cur->len) return nullptr;
-            cur = cur->v[idx];
+            if (cur->kind != JKind::Array || static_cast<std::size_t>(idx) >= cur->v.size()) return nullptr;
+            cur = cur->v[static_cast<std::size_t>(idx)].get();
         }
         else
         {
             const char* e = p;
             while (*e && *e != '.' && *e != '[') ++e;
-            if (cur->kind != J_OBJECT) return nullptr;
-
-            size_t n = (size_t)(e - p);
-            int f = -1;
-            for (int i = 0; i < cur->len; ++i)
-                if (strncmp(cur->k[i], p, n) == 0 && cur->k[i][n] == '\0') { f = i; break; }
+            if (cur->kind != JKind::Object) return nullptr;
+            const int f = obj_find(cur, std::string_view(p, static_cast<std::size_t>(e - p)));
             if (f < 0) return nullptr;
-
-            cur = cur->v[f];
+            cur = cur->v[static_cast<std::size_t>(f)].get();
             p = e;
         }
     }
@@ -811,134 +736,119 @@ extern "C" int         fab_json_get_int(void* h, const char* k, int fb)         
 extern "C" long long   fab_json_get_long(void* h, const char* k, long long fb)     { return fab_json_as_long(fab_json_ref_key(h, k), fb); }
 extern "C" double      fab_json_get_double(void* h, const char* k, double fb)      { return fab_json_as_double(fab_json_ref_key(h, k), fb); }
 extern "C" bool        fab_json_get_bool(void* h, const char* k, unsigned char fb) { return fab_json_as_bool(fab_json_ref_key(h, k), fb); }
-
-extern "C" bool fab_json_has(void* h, const char* key) { return fab_json_ref_key(h, key) != nullptr; }
+extern "C" bool        fab_json_has(void* h, const char* key)                      { return fab_json_ref_key(h, key) != nullptr; }
 
 extern "C" void* fab_json_keys(void* h)
 {
     void* l = fab_list_new_string();
-    if (kind_of(h) == J_OBJECT)
-        for (int i = 0; i < JN(h)->len; ++i)
-            fab_list_addend_string(l, out_str(JN(h)->k[i], strlen(JN(h)->k[i])));
+    if (kind_of(h) == JKind::Object)
+    {
+        auto* n = static_cast<JNode*>(h);
+        for (std::size_t i = 0; i < n->k.size(); ++i)
+            fab_list_addend_string(l, fab::bump_dup(n->k[i].get()));
+    }
     return l;
 }
 
-// A new list that holds borrowed children. Freeing the list does not touch the nodes.
 extern "C" void* fab_json_items(void* h)
 {
     void* l = fab_list_new_ptr();
-    int k = kind_of(h);
-    if (k == J_ARRAY || k == J_OBJECT)
-        for (int i = 0; i < JN(h)->len; ++i)
-            fab_list_addend_ptr(l, JN(h)->v[i]);
+    const auto k = kind_of(h);
+    if (k == JKind::Array || k == JKind::Object)
+    {
+        auto* n = static_cast<JNode*>(h);
+        for (std::size_t i = 0; i < n->v.size(); ++i)
+            fab_list_addend_ptr(l, n->v[i].get());
+    }
     return l;
 }
 
 extern "C" const char* fab_json_key_at(void* h, int i)
 {
-    if (kind_of(h) != J_OBJECT || i < 0 || i >= JN(h)->len) return "";
-    return out_str(JN(h)->k[i], strlen(JN(h)->k[i]));
+    if (kind_of(h) != JKind::Object) return "";
+    auto* n = static_cast<JNode*>(h);
+    if (i < 0 || static_cast<std::size_t>(i) >= n->k.size()) return "";
+    return fab::bump_dup(n->k[static_cast<std::size_t>(i)].get());
 }
 
 extern "C" int fab_json_length(void* h)
 {
-    int k = kind_of(h);
-    if (k == J_ARRAY || k == J_OBJECT) return JN(h)->len;
-    if (k == J_STRING) return (int)strlen(JN(h)->s);
+    const auto k = kind_of(h);
+    auto* n = static_cast<JNode*>(h);
+    if (k == JKind::Array || k == JKind::Object) return static_cast<int>(n->v.size());
+    if (k == JKind::String) return static_cast<int>(std::strlen(n->s ? n->s.get() : ""));
     return 0;
 }
 extern "C" bool fab_json_empty(void* h) { return fab_json_length(h) == 0; }
 
-// ---------- change ----------
-static bool put_obj(void* h, const char* key, JNode* x)
-{
-    if (kind_of(h) != J_OBJECT) { node_free(x); return false; }
-    obj_put(JN(h), S(key), x);
-    return true;
-}
-static bool put_arr(void* h, JNode* x)
-{
-    if (kind_of(h) != J_ARRAY) { node_free(x); return false; }
-    arr_push(JN(h), x);
-    return true;
-}
+extern "C" bool fab_json_set_json(void* h, const char* k, void* v)        { return put_obj(h, k, copy_of(v)); }
+extern "C" bool fab_json_set_null(void* h, const char* k)                 { return put_obj(h, k, node_new(JKind::Null)); }
+extern "C" bool fab_json_set_str(void* h, const char* k, const char* s)   { auto n = node_new(JKind::String); n->s = fab::heap_dup(fab::safe_sv(s)); return put_obj(h, k, std::move(n)); }
+extern "C" bool fab_json_set_int(void* h, const char* k, int x)           { auto n = node_new(JKind::Int);    n->i = x;      return put_obj(h, k, std::move(n)); }
+extern "C" bool fab_json_set_long(void* h, const char* k, long long x)    { auto n = node_new(JKind::Int);    n->i = x;      return put_obj(h, k, std::move(n)); }
+extern "C" bool fab_json_set_double(void* h, const char* k, double x)     { auto n = node_new(JKind::Double); n->d = x;      return put_obj(h, k, std::move(n)); }
+extern "C" bool fab_json_set_bool(void* h, const char* k, unsigned char x){ auto n = node_new(JKind::Bool);   n->i = x & 1u; return put_obj(h, k, std::move(n)); }
 
-// A json argument is copied first, then the receiver is changed:
-// that is why  o.set("me", o)  and  a.addend(a.get(0))  are safe.
-static JNode* copy_of(void* v) { return v ? node_copy(JN(v)) : node_new(J_NULL); }
-
-extern "C" bool fab_json_set_json(void* h, const char* k, void* v)   { return put_obj(h, k, copy_of(v)); }
-extern "C" bool fab_json_set_null(void* h, const char* k)            { return put_obj(h, k, node_new(J_NULL)); }
-extern "C" bool fab_json_set_str(void* h, const char* k, const char* s)
-{
-    auto* n = node_new(J_STRING); n->s = dup_n(S(s), strlen(S(s)));
-    return put_obj(h, k, n);
-}
-extern "C" bool fab_json_set_int(void* h, const char* k, int x)       { auto* n = node_new(J_INT);    n->i = x;     return put_obj(h, k, n); }
-extern "C" bool fab_json_set_long(void* h, const char* k, long long x){ auto* n = node_new(J_INT);    n->i = x;     return put_obj(h, k, n); }
-extern "C" bool fab_json_set_double(void* h, const char* k, double x) { auto* n = node_new(J_DOUBLE); n->d = x;     return put_obj(h, k, n); }
-extern "C" bool fab_json_set_bool(void* h, const char* k, unsigned char x) { auto* n = node_new(J_BOOL); n->i = x & 1; return put_obj(h, k, n); }
-
-extern "C" bool fab_json_addend_json(void* h, void* v)   { return put_arr(h, copy_of(v)); }
-extern "C" bool fab_json_addend_null(void* h)            { return put_arr(h, node_new(J_NULL)); }
-extern "C" bool fab_json_addend_str(void* h, const char* s)
-{
-    auto* n = node_new(J_STRING); n->s = dup_n(S(s), strlen(S(s)));
-    return put_arr(h, n);
-}
-extern "C" bool fab_json_addend_int(void* h, int x)       { auto* n = node_new(J_INT);    n->i = x; return put_arr(h, n); }
-extern "C" bool fab_json_addend_long(void* h, long long x){ auto* n = node_new(J_INT);    n->i = x; return put_arr(h, n); }
-extern "C" bool fab_json_addend_double(void* h, double x) { auto* n = node_new(J_DOUBLE); n->d = x; return put_arr(h, n); }
-extern "C" bool fab_json_addend_bool(void* h, unsigned char x) { auto* n = node_new(J_BOOL); n->i = x & 1; return put_arr(h, n); }
+extern "C" bool fab_json_addend_json(void* h, void* v)          { return put_arr(h, copy_of(v)); }
+extern "C" bool fab_json_addend_null(void* h)                   { return put_arr(h, node_new(JKind::Null)); }
+extern "C" bool fab_json_addend_str(void* h, const char* s)     { auto n = node_new(JKind::String); n->s = fab::heap_dup(fab::safe_sv(s)); return put_arr(h, std::move(n)); }
+extern "C" bool fab_json_addend_int(void* h, int x)             { auto n = node_new(JKind::Int);    n->i = x;      return put_arr(h, std::move(n)); }
+extern "C" bool fab_json_addend_long(void* h, long long x)      { auto n = node_new(JKind::Int);    n->i = x;      return put_arr(h, std::move(n)); }
+extern "C" bool fab_json_addend_double(void* h, double x)       { auto n = node_new(JKind::Double); n->d = x;      return put_arr(h, std::move(n)); }
+extern "C" bool fab_json_addend_bool(void* h, unsigned char x)  { auto n = node_new(JKind::Bool);   n->i = x & 1u; return put_arr(h, std::move(n)); }
 
 extern "C" bool fab_json_insert_json(void* h, int i, void* v)
 {
-    if (kind_of(h) != J_ARRAY || i < 0 || i > JN(h)->len) return false;
-    JNode* a = JN(h);
-    JNode* x = copy_of(v);
-    reserve(a, a->len + 1);
-    memmove(a->v + i + 1, a->v + i, (size_t)(a->len - i) * sizeof(JNode*));
-    a->v[i] = x;
-    a->len++;
+    if (kind_of(h) != JKind::Array) return false;
+    auto* a = static_cast<JNode*>(h);
+    if (i < 0 || static_cast<std::size_t>(i) > a->v.size()) return false;
+    if (a->v.size() >= static_cast<std::size_t>(INT_MAX)) fab_oom();
+    auto x = copy_of(v);
+    a->v.insert_at(static_cast<std::size_t>(i), std::move(x));
     return true;
 }
 
 extern "C" bool fab_json_remove(void* h, const char* key)
 {
-    if (kind_of(h) != J_OBJECT) return false;
-    int e = obj_find(JN(h), S(key));
+    if (kind_of(h) != JKind::Object) return false;
+    auto* n = static_cast<JNode*>(h);
+    const int e = obj_find(n, fab::safe_sv(key));
     if (e < 0) return false;
-    remove_idx(JN(h), e);
+    remove_idx(n, static_cast<std::size_t>(e));
     return true;
 }
 
 extern "C" bool fab_json_remove_at(void* h, int i)
 {
-    int k = kind_of(h);
-    if ((k != J_ARRAY && k != J_OBJECT) || i < 0 || i >= JN(h)->len) return false;
-    remove_idx(JN(h), i);
+    const auto k = kind_of(h);
+    if (k != JKind::Array && k != JKind::Object) return false;
+    auto* n = static_cast<JNode*>(h);
+    if (i < 0 || static_cast<std::size_t>(i) >= n->v.size()) return false;
+    remove_idx(n, static_cast<std::size_t>(i));
     return true;
 }
 
 extern "C" void fab_json_clear(void* h)
 {
-    int k = kind_of(h);
-    if (k != J_ARRAY && k != J_OBJECT) return;
-    JNode* n = JN(h);
-    for (int i = 0; i < n->len; ++i)
-    {
-        node_free(n->v[i]);
-        if (k == J_OBJECT) free(n->k[i]);
-    }
-    n->len = 0;
+    const auto k = kind_of(h);
+    if (k != JKind::Array && k != JKind::Object) return;
+    auto* n = static_cast<JNode*>(h);
+    n->v.clear();
+    if (k == JKind::Object) n->k.clear();
 }
 
-// ---------- output, copy, compare ----------
-extern "C" const char* fab_json_to_str(void* h)             { return dump(JN(h), 0); }
-extern "C" const char* fab_json_pretty(void* h, int indent) { return dump(JN(h), indent); }
-extern "C" void* fab_json_copy(void* h)                     { return h ? node_copy(JN(h)) : nullptr; }
+extern "C" const char* fab_json_to_str(void* h)             { return dump(static_cast<JNode*>(h), 0); }
+extern "C" const char* fab_json_pretty(void* h, int indent) { return dump(static_cast<JNode*>(h), indent); }
+extern "C" void*       fab_json_copy(void* h)               { return h ? node_copy(static_cast<JNode*>(h)).release() : nullptr; }
 
 extern "C" bool fab_json_equals(void* a, void* b)
 {
-    return node_eq(a ? JN(a) : &g_null_node, b ? JN(b) : &g_null_node);
+    const JNode null_node{JKind::Null};
+    return node_eq(a ? static_cast<JNode*>(a) : &null_node,
+                   b ? static_cast<JNode*>(b) : &null_node);
 }
+
+#ifdef _MSC_VER
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+#endif

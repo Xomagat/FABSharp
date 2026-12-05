@@ -27,13 +27,7 @@ public:
 
     void codegen(CodegenContext &context) const override
     {
-        auto condVal = condition->codegen(context);
-
-        if (!condVal->getType()->isIntegerTy(1))
-        {
-            condVal = context.builder.CreateICmpNE(
-                condVal, llvm::ConstantInt::get(condVal->getType(), 0), "ifcond");
-        }
+        auto condVal = to_bool(condition->codegen(context), context.builder);
 
         llvm::Function* function = context.builder.GetInsertBlock()->getParent();
 
@@ -77,13 +71,7 @@ public:
 
     llvm::Value* codegen(CodegenContext &context) const override
     {
-        auto condVal = condition->codegen(context);
-
-        if (!condVal->getType()->isIntegerTy(1))
-        {
-            condVal = context.builder.CreateICmpNE(
-                condVal, llvm::ConstantInt::get(condVal->getType(), 0), "terncond");
-        }
+        auto condVal = to_bool(condition->codegen(context), context.builder);
 
         llvm::Function* function = context.builder.GetInsertBlock()->getParent();
 
@@ -114,6 +102,7 @@ public:
         phi->addIncoming(thenVal, thenBB);
         phi->addIncoming(elseVal, elseBB);
 
+        context.value_types[phi] = type_of(context, thenVal);
         return phi;
     }
 
@@ -141,6 +130,8 @@ public:
 
         for (auto& s : statements)
         {
+            if (context.builder.GetInsertBlock() && context.builder.GetInsertBlock()->getTerminator())
+                break;
             try { s->gen(context); }
             catch (const FabError& e) { g_diags.push_back(e); }
         }

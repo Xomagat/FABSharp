@@ -501,7 +501,7 @@ std::unique_ptr<Statement> Parser::assigment_statement(bool no_semi)
             return std::make_unique<AssigementStatement>("", name, std::move(binExpr));
         }
     }
-    else if (current.get_type() == token_type::CONST && get(1).get_type() == token_type::TYPES || get(1).get_type() == token_type::UN)
+    else if (current.get_type() == token_type::CONST)
     {
         consume(token_type::CONST);
         std::string type = parse_type();
@@ -662,7 +662,8 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
 
     while (!match(token_type::RBRACKET))
     {
-        if (match(token_type::PRIVATE))   { consume(token_type::COLON); is_public = false; is_prot = false; continue; }
+        if (get(0).get_type() == token_type::eof) fail("Missing '}'");
+        if (match(token_type::PRIVATE)) { consume(token_type::COLON); is_public = false; is_prot = false; continue; }
         if (match(token_type::PROTECTED))
         {
             if (is_struct) throw std::runtime_error("Structs cannot have protected members!");
@@ -715,6 +716,7 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
             std::vector<std::shared_ptr<Expression>> ad;
             while (!match(token_type::RPARENT))
             {
+                if (get(0).get_type() == token_type::eof) fail("Unexpected end of file");
                 at.push_back(parse_type());
                 an.push_back(consume(token_type::WORDS).get_text());
                 if (match(token_type::EQ)) ad.push_back(expression());
@@ -875,6 +877,7 @@ std::unique_ptr<FunctionDefineStatement> Parser::define_function(bool qualified)
 
     while (!match(token_type::RPARENT))
     {
+        if (get(0).get_type() == token_type::eof) fail("Missing ')'");
         arg_type.push_back(parse_type());
         arg_name.push_back(consume(token_type::WORDS).get_text());
 
@@ -1212,6 +1215,7 @@ std::unique_ptr<Expression> Parser::primary_impl()
             auto f = std::make_unique<FunctionalExpression>(text);
             while (!match(token_type::RPARENT))
             {
+                if (get(0).get_type() == token_type::eof) fail("Missing ')'");
                 if (get(0).get_type() == token_type::WORDS && get(1).get_type() == token_type::EQ)
                 {
                     std::string an = get(0).get_text();
@@ -1270,6 +1274,7 @@ std::unique_ptr<Expression> Parser::primary_impl()
         auto dict = std::make_unique<DictLiteralExpression>();
         while (!match(token_type::RBRACKET))
         {
+            if (get(0).get_type() == token_type::eof) fail("Missing '}'");
             auto key = expression();
             consume(token_type::COLON);
             auto val = expression();
@@ -1283,6 +1288,8 @@ std::unique_ptr<Expression> Parser::primary_impl()
         auto list = std::make_unique<ListLiteralExpression>();
         while (!match(token_type::RSQUARE))
         {
+            if (get(0).get_type() == token_type::eof) fail("Missing ']'");
+            if (get(0).get_type() == token_type::eof) fail("Unexpected end of file");
             list->add_item(expression());
             match(token_type::COMMA);
         }
@@ -1457,11 +1464,17 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
 
     while (std::getline(file, line))
     {
-        if (line.empty() || line[0] == '#') continue;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        bool in_q = false;
+        for (size_t i = 0; i < line.size(); ++i)
+        {
+            if (line[i] == '"' || line[i] == '\'') in_q = !in_q;
+            else if (!in_q && line[i] == '#') { line.resize(i); break; }
+        }
         std::istringstream iss(line);
 
         std::string head;
-        iss >> head;
+        if (!(iss >> head) || head.empty()) continue;
 
         if (head == "getter")
         {
@@ -1752,7 +1765,12 @@ void Parser::parse_namespace(std::vector<std::unique_ptr<Statement>>& out)
     }
     out.push_back(std::make_unique<NamespaceScopeStatement>(cur_ns()));
 
-    while (!match(token_type::RBRACKET)) parse_top(out);
+    while (!match(token_type::RBRACKET))
+    {
+        if (get(0).get_type() == token_type::eof) fail("Missing '}'");
+        std::string m = consume(token_type::WORDS).get_text();
+        parse_top(out);
+    }
 
     for (size_t i = 0; i < parts.size(); ++i) ns_stack.pop_back();
     out.push_back(std::make_unique<NamespaceScopeStatement>(cur_ns()));
@@ -1789,6 +1807,7 @@ void Parser::parse_call_args(const std::function<void(std::string, std::unique_p
     bool named = false;
     while (!match(token_type::RPARENT))
     {
+        if (get(0).get_type() == token_type::eof) fail("Missing ')'");
         std::string n;
         if (get(0).get_type() == token_type::WORDS && get(1).get_type() == token_type::EQ)
         {
