@@ -61,6 +61,31 @@ extern "C" void fab_obj_free(void* o)
     free(p);
 }
 
+struct FabObj { void** vtable; long long rc; };
+
+extern "C" void fab_retain(void* o)
+{
+    if (!o) return;
+    long long old = a_add(&((FabObj*)o)->rc, 1);
+    if (old <= 0 && g_dbg) { fprintf(stderr, "[fab] retain of a dead object\n"); abort(); }
+}
+
+extern "C" void fab_release(void* o)
+{
+    if (!o) return;
+    auto* p = (FabObj*)o;
+    long long old = a_add(&p->rc, -1);
+    if (old > 1) return;
+    if (old <= 0)
+    {
+        if (g_dbg) { fprintf(stderr, "[fab] release of a dead object\n"); abort(); }
+        return;
+    }
+    p->rc = (long long)1 << 40;
+    ((void (*)(void*))p->vtable[0])(o);
+    fab_obj_free(o);
+}
+
 // Constant-initialized: no startup code needed
 extern "C" [[noreturn]] void fab_oom()
 {

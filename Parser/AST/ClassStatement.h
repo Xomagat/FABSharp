@@ -190,7 +190,7 @@ public:
         ci.st = llvm::StructType::create(ctx.context, name);
         ci.parent = parent;
         ci.is_struct = is_struct_;
-        ci.off = is_struct_ ? 0 : 1;
+        ci.off = is_struct_ ? 0 : 2;
 
         if (!parent.empty())
         {
@@ -215,7 +215,7 @@ public:
         }
 
         std::vector<llvm::Type*> ft;
-        if (!is_struct_) ft.push_back(b.getPtrTy());
+        if (!is_struct_) { ft.push_back(b.getPtrTy()); ft.push_back(b.getInt64Ty()); }
         for (auto& f : ci.fields) ft.push_back(type_to_llvm(f.type, b));
         ci.st->setBody(ft);
 

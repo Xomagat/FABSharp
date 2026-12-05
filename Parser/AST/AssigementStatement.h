@@ -93,6 +93,25 @@ inline bool is_container(const std::string& t)
 
 inline bool is_class(const std::string& t) { return class_names.contains(t); }
 
+inline bool is_rc_type(const std::string& t) { return is_class(t) && !is_struct(t); }
+
+inline void emit_rc_call(CodegenContext& ctx, const char* fn, llvm::Value* v)
+{
+    if (llvm::isa<llvm::ConstantPointerNull>(v)) return;
+    auto& b = ctx.builder;
+    auto callee = ctx.module.getOrInsertFunction(fn,
+        llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false));
+    if (auto* f = llvm::dyn_cast<llvm::Function>(callee.getCallee())) f->setDoesNotThrow();
+    b.CreateCall(callee, {v});
+}
+inline void emit_retain(CodegenContext& ctx, llvm::Value* v)  { emit_rc_call(ctx, "fab_retain",  v); }
+inline void emit_release(CodegenContext& ctx, llvm::Value* v) { emit_rc_call(ctx, "fab_release", v); }
+
+inline bool claim_fresh(CodegenContext& ctx, llvm::Value* v) { return ctx.owned_values.contains(v); }
+
+inline void emit_drop_fresh(CodegenContext& ctx, llvm::Value* v)
+{ if (claim_fresh(ctx, v)) emit_release(ctx, v); }
+
 inline std::string list_sym(const std::string& elem)
 {
     if (is_class(elem) || is_container(elem) || is_lib_type(elem)) return "ptr";
@@ -436,6 +455,7 @@ inline llvm::Value* emit_object_alloc(CodegenContext& ctx, const std::string& cl
     ctx.value_types[obj] = cls;
     ctx.owned_values.insert(obj);
     b.CreateStore(cl.vtable, b.CreateStructGEP(cl.st, obj, 0));
+    b.CreateStore(b.getInt64(1), b.CreateStructGEP(cl.st, obj, 1));
 
     if (cl.needs_init) b.CreateCall(cl.init, {obj});
     return obj;
@@ -612,22 +632,7 @@ inline void emit_destroy_value(CodegenContext& ctx, llvm::Value* v, const std::s
     else if (is_lib_type(type))
         emit_free_lib(ctx, v, type);
     else if (is_class(type) && !is_struct(type))
-    {
-        llvm::Function* fn = b.GetInsertBlock()->getParent();
-        auto* body = llvm::BasicBlock::Create(ctx.context, "raii.body", fn);
-        auto* done = llvm::BasicBlock::Create(ctx.context, "raii.done", fn);
-        b.CreateCondBr(b.CreateIsNull(v), done, body);
-
-        b.SetInsertPoint(body);
-        llvm::Value* vptr = b.CreateLoad(b.getPtrTy(), v);
-        llvm::Value* dfn  = b.CreateLoad(b.getPtrTy(), vptr);
-        auto* fty = llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false);
-        b.CreateCall(fty, dfn, {v});
-        b.CreateCall(ctx.module.getOrInsertFunction("fab_obj_free", fty), {v});
-        b.CreateBr(done);
-
-        b.SetInsertPoint(done);
-    }
+        emit_release(ctx, v);
 }
 
 inline llvm::AllocaInst* raii_entry_init(CodegenContext& ctx, llvm::Type* ty,
