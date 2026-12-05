@@ -49,18 +49,9 @@ private:
     std::vector<std::string> names;
 
     llvm::Value* emit_virtual(CodegenContext& ctx, llvm::Value* self, const MethodInfo& mi,
-                              const std::vector<llvm::Value*>& cargs) const
+                          const std::vector<llvm::Value*>& cargs) const
     {
-        auto& b = ctx.builder;
-        if (receiver->to_str() != "this")
-            emit_null_check(ctx, self, "Null reference: method '" + name + "'");
-
-        llvm::Value* vptr = b.CreateLoad(b.getPtrTy(), self);
-        llvm::Value* fp   = b.CreateLoad(b.getPtrTy(),
-                                b.CreateConstGEP1_32(b.getPtrTy(), vptr, mi.slot));
-        llvm::Value* r = b.CreateCall(mi.fn->getFunctionType(), fp, cargs);
-        if (mi.ret != "void") ctx.value_types[r] = mi.ret;
-        return r;
+        return emit_virtual_call(ctx, self, mi, cargs, receiver->to_str() != "this", name);
     }
 
     bool has_arity(const ClassInfo& ci) const

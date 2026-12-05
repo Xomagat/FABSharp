@@ -1,19 +1,29 @@
-class Config
+class Point
 {
 public:
-    int base = 10;
-    int doubled = base * 2;      // видит поле base
-    string name = "cfg";
-    list<int> items;
+    int x; int y;
+    Point(int px, int py) { x = px; y = py; }
+    define to_str() -> string { return $"({x}, {y})"; }
 }
+
+class Point3 : Point
+{
+public:
+    int z;
+    Point3(int a, int b, int c) : Point(a, b) { z = c; }
+    define to_str() -> string { return $"({x}, {y}, {z})"; }     // переопределение
+}
+
+define show(Point p) { writeln $"point = {p}"; }
 
 define main() -> int
 {
-    int base = 1000;             // раньше мог «подменить» поле
-    Config c;
-    writeln c.doubled;           // 20
-    c.items.addend(5);
-    writeln c.items.length();    // 1
-    writeln c.name;              // cfg
+    Point p = new Point(3, 4);
+    writeln p;                    // (3, 4)
+    writeln $"p = {p}";           // p = (3, 4)
+    show(new Point3(1, 2, 3));    // point = (1, 2, 3)   виртуально: версия потомка
+    Point z = null;
+    writeln $"{z}";               // null
+    writeln cast<string>(p);      // (3, 4)
     return 0;
 }

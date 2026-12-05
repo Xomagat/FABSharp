@@ -257,6 +257,59 @@ inline void emit_null_check(CodegenContext& ctx, llvm::Value* obj, const std::st
     emit_fail_if(ctx, ctx.builder.CreateIsNull(obj), msg);
 }
 
+inline llvm::Value* emit_virtual_call(CodegenContext& ctx, llvm::Value* self, const MethodInfo& mi,
+                                      const std::vector<llvm::Value*>& cargs,
+                                      bool check_null, const std::string& name)
+{
+    auto& b = ctx.builder;
+    if (check_null) emit_null_check(ctx, self, "Null reference: method '" + name + "'");
+
+    llvm::Value* vptr = b.CreateLoad(b.getPtrTy(), self);
+    llvm::Value* fp   = b.CreateLoad(b.getPtrTy(),
+                            b.CreateConstGEP1_32(b.getPtrTy(), vptr, mi.slot));
+    llvm::Value* r = b.CreateCall(mi.fn->getFunctionType(), fp, cargs);
+    if (mi.ret != "void") ctx.value_types[r] = mi.ret;
+    return r;
+}
+
+inline llvm::Value* try_object_to_str(CodegenContext& ctx, llvm::Value* obj, const std::string& t)
+{
+    if (!is_class(t) || is_struct(t)) return nullptr;
+
+    auto& ci = get_class(ctx, t);
+    auto it = ci.methods.find(mangle_name("to_str", {}));
+    if (it == ci.methods.end()) return nullptr;
+
+    const MethodInfo& mi = it->second;
+    if (mi.ret != "string")
+        throw std::runtime_error("'" + t + ".to_str()' must return string, not '" + mi.ret + "'");
+    if (!mi.is_public)
+        throw std::runtime_error("'" + t + ".to_str()' must be public to be used in output and f-strings");
+
+    auto& b = ctx.builder;
+    llvm::Function* fn = b.GetInsertBlock()->getParent();
+    auto* callBB = llvm::BasicBlock::Create(ctx.context, "tostr.call", fn);
+    auto* nullBB = llvm::BasicBlock::Create(ctx.context, "tostr.null", fn);
+    auto* endBB  = llvm::BasicBlock::Create(ctx.context, "tostr.end",  fn);
+    b.CreateCondBr(b.CreateIsNull(obj), nullBB, callBB);
+
+    b.SetInsertPoint(callBB);
+    llvm::Value* s = emit_virtual_call(ctx, obj, mi, {obj}, false, "to_str");
+    callBB = b.GetInsertBlock();
+    b.CreateBr(endBB);
+
+    b.SetInsertPoint(nullBB);
+    llvm::Value* n = b.CreateGlobalStringPtr("null");
+    b.CreateBr(endBB);
+
+    b.SetInsertPoint(endBB);
+    auto* phi = b.CreatePHI(b.getPtrTy(), 2, "tostr");
+    phi->addIncoming(s, callBB);
+    phi->addIncoming(n, nullBB);
+    ctx.value_types[phi] = "string";
+    return phi;
+}
+
 inline llvm::Value* emit_field_ptr(CodegenContext& ctx, llvm::Value* obj, const std::string& cls,
                                    const std::string& field, std::string& type_out, bool nonnull = false)
 {

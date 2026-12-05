@@ -10,16 +10,14 @@
 
 #include "AssigementStatement.h"
 #include "Statement.h"
+#include  "FunctionalExpression.h"
 
 #include "../../CodeGen/CodegenContext.h"
 
 inline void emit_print(CodegenContext& ctx, llvm::Value* val, bool newline)
 {
     auto& b = ctx.builder;
-
     std::string t = type_of(ctx, val);
-    if (is_class(t) || is_lib_type(t))
-        throw std::runtime_error("Cannot print an object of class '" + t + "': classes are not built-in types!");
 
     auto nl = [&]()
     {
@@ -36,11 +34,23 @@ inline void emit_print(CodegenContext& ctx, llvm::Value* val, bool newline)
         b.CreateCall(fn, {arg});
     };
 
+    if (auto* s = try_object_to_str(ctx, val, t)) { rt("str", s); return; }
+    if (is_class(t) || is_lib_type(t))
+        throw std::runtime_error("Cannot print an object of class '" + t + "': "
+            "add 'define to_str() -> string' to the class");
+
     if (is_enum(t))
     {
         rt("str", emit_enum_to_str(ctx, val, t));
         return;
     }
+
+    if (is_lib_type(t))
+        if (const StdlibFunctionInfo* info = find_lib_method(t, "to_str", {}))
+        {
+            rt("str", FunctionalExpression::emit_stdlib_call(ctx, *info, {val}));
+            return;
+        }
 
     // list<T> and dict<K,V> have their own printers
     if (emit_container_print(ctx, val, t))

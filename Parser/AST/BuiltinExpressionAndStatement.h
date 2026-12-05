@@ -109,10 +109,13 @@ public:
 
         if (is_enum(t)) return emit_enum_to_str(ctx, v, t);
         if (t == "string") return v;
+        if (auto* s = try_object_to_str(ctx, v, t)) return s;
 
         const StdlibFunctionInfo* info = find_lib_method(t, "to_str", {});
         if (!info)
-            throw std::runtime_error("Cannot put a value of type '" + t + "' into an f-string!");
+            throw std::runtime_error(is_class(t)
+                ? "Class '" + t + "' has no to_str(): add 'define to_str() -> string'"
+                : "Cannot put a value of type '" + t + "' into an f-string!");
 
         llvm::Value* r = FunctionalExpression::emit_stdlib_call(ctx, *info, {v});
         ctx.value_types[r] = "string";
@@ -255,8 +258,8 @@ public:
         llvm::Value* typeId = b.getInt32(exc_type_id(t));
         llvm::Value* msg;
 
-        if (t == "string")
-            msg = v;
+        if (t == "string") msg = v;
+        else if (auto* s = try_object_to_str(context, v, t)) msg = s;
         else if (const StdlibFunctionInfo* info = find_lib_method(t, "to_str", {}))
             msg = FunctionalExpression::emit_stdlib_call(context, *info, {v});
         else
@@ -324,10 +327,14 @@ public:
             r = emit_enum_to_str(ctx, val, src);
         else if (type == "string")
         {
-            const StdlibFunctionInfo* info = find_lib_method(src, "to_str", {});
-            if (!info)
-                throw std::runtime_error("Cannot cast '" + src + "' to string!");
-            r = FunctionalExpression::emit_stdlib_call(ctx, *info, {val});
+            if (auto* s = try_object_to_str(ctx, val, src)) r = s;
+            else
+            {
+                const StdlibFunctionInfo* info = find_lib_method(src, "to_str", {});
+                if (!info)
+                    throw std::runtime_error("Cannot cast '" + src + "' to string!");
+                r = FunctionalExpression::emit_stdlib_call(ctx, *info, {val});
+            }
         }
         else if (src == "string" && dst_num)
         {
