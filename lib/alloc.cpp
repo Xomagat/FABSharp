@@ -9,11 +9,57 @@
 
 #include "alloc.h"
 
+#include <limits.h>
+
+#if defined(_MSC_VER)
+#include <intrin.h>
+static inline long long a_add(volatile long long* p, long long v) { return _InterlockedExchangeAdd64(p, v); }
+#else
+static inline long long a_add(volatile long long* p, long long v) { return __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL); }
+#endif
+
 // Memory is taken from the system in 1 MB chunks and handed out by moving a pointer.
 // Requests above 64 KB go straight to malloc, so a big string does not waste the rest of a chunk.
 // The program is single-threaded, so there are no locks.
 #define FAB_BUMP_CHUNK (1u << 20)
 #define FAB_BUMP_LARGE (64u << 10)
+
+static int       g_dbg  = -1;
+static long long g_live = 0;
+
+static void leak_report()
+{
+    if (g_live) fprintf(stderr, "[fab] leaked objects: %lld\n", g_live);
+}
+
+static int dbg_mode()
+{
+    if (g_dbg >= 0) return g_dbg;
+    const char* e = getenv("FAB_LEAKS");
+    g_dbg = e ? (*e == '2' ? 2 : 1) : 0;
+    if (g_dbg) atexit(leak_report);
+    return g_dbg;
+}
+
+struct ObjHdr { size_t size, pad; };
+
+extern "C" void* fab_obj_alloc(unsigned long long n)
+{
+    char* p = (char*)calloc(1, sizeof(ObjHdr) + (size_t)n);
+    if (!p) fab_oom();
+    ((ObjHdr*)p)->size = (size_t)n;
+    if (dbg_mode()) a_add(&g_live, 1);
+    return p + sizeof(ObjHdr);
+}
+
+extern "C" void fab_obj_free(void* o)
+{
+    if (!o) return;
+    char* p = (char*)o - sizeof(ObjHdr);
+    if (dbg_mode()) a_add(&g_live, -1);
+    if (g_dbg == 2) { memset(o, 0xDD, ((ObjHdr*)p)->size); return; }
+    free(p);
+}
 
 // Constant-initialized: no startup code needed
 extern "C" [[noreturn]] void fab_oom()

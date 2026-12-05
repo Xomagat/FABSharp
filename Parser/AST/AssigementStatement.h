@@ -430,9 +430,9 @@ inline llvm::Value* emit_object_alloc(CodegenContext& ctx, const std::string& cl
     auto* nullp = llvm::ConstantPointerNull::get(b.getPtrTy());
     auto* size = b.CreatePtrToInt(b.CreateGEP(cl.st, nullp, {b.getInt32(1)}), b.getInt64Ty());
 
-    auto callocFn = ctx.module.getOrInsertFunction("calloc",
-        llvm::FunctionType::get(b.getPtrTy(), {b.getInt64Ty(), b.getInt64Ty()}, false));
-    llvm::Value* obj = b.CreateCall(callocFn, {b.getInt64(1), size});
+    auto allocFn = ctx.module.getOrInsertFunction("fab_obj_alloc",
+        llvm::FunctionType::get(b.getPtrTy(), {b.getInt64Ty()}, false));
+    llvm::Value* obj = b.CreateCall(allocFn, {size});
     ctx.value_types[obj] = cls;
     ctx.owned_values.insert(obj);
     b.CreateStore(cl.vtable, b.CreateStructGEP(cl.st, obj, 0));
@@ -623,7 +623,7 @@ inline void emit_destroy_value(CodegenContext& ctx, llvm::Value* v, const std::s
         llvm::Value* dfn  = b.CreateLoad(b.getPtrTy(), vptr);
         auto* fty = llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false);
         b.CreateCall(fty, dfn, {v});
-        b.CreateCall(ctx.module.getOrInsertFunction("free", fty), {v});
+        b.CreateCall(ctx.module.getOrInsertFunction("fab_obj_free", fty), {v});
         b.CreateBr(done);
 
         b.SetInsertPoint(done);

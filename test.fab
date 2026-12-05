@@ -1,14 +1,12 @@
-class Q { public: int v; Q(int a = 7) { v = a; } }
-class Z { public: int n = 3; }                    // конструктора нет вообще
-class P { public: P(int a) { } }
+class Node { public: int v; Node(int x) { v = x; } }
 
 define main() -> int
 {
-    Q q;
-    writeln q.v;            // 7 (раньше было 0)
-    Z z;
-    writeln z.n;            // 3
-    Q none = null;          // явный null по-прежнему допустим
-//  P bad;                  // ОШИБКА: Class 'P' has no default constructor: write new P(...)
+    Node a = new Node(1);
+    Node b = a;
+    Node c = null;
+    c = b;
+    delete a;                 // объект умирает, хотя b и c на него смотрят
+    writeln c.v;              // use-after-free
     return 0;
 }
