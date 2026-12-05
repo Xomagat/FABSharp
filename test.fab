@@ -1,29 +1,18 @@
-class Point
+class A
 {
 public:
-    int x; int y;
-    Point(int px, int py) { x = px; y = py; }
-    define to_str() -> string { return $"({x}, {y})"; }
+    A(int x) { }
+    ~A() { }
+    ~A() { }                                // ОШИБКА: уже есть деструктор
+    define f() -> int { return 1; }
 }
 
-class Point3 : Point
+class B
 {
 public:
-    int z;
-    Point3(int a, int b, int c) : Point(a, b) { z = c; }
-    define to_str() -> string { return $"({x}, {y}, {z})"; }     // переопределение
+    define f(int a) -> int { return 1; }
+    define f(int a) -> int { return 2; }    // ОШИБКА: метод уже определён
+    define f(string s) -> int { return 3; } // перегрузка по типу: допустима
 }
 
-define show(Point p) { writeln $"point = {p}"; }
-
-define main() -> int
-{
-    Point p = new Point(3, 4);
-    writeln p;                    // (3, 4)
-    writeln $"p = {p}";           // p = (3, 4)
-    show(new Point3(1, 2, 3));    // point = (1, 2, 3)   виртуально: версия потомка
-    Point z = null;
-    writeln $"{z}";               // null
-    writeln cast<string>(p);      // (3, 4)
-    return 0;
-}
+define main() -> int { return 0; }

@@ -658,6 +658,7 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
     auto cls = std::make_unique<ClassDefineStatement>(full, parent, is_struct);
     bool is_public = is_struct;
     bool is_prot   = false;
+    bool has_dtor  = false;
 
     while (!match(token_type::RBRACKET))
     {
@@ -689,6 +690,9 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
         if (match(token_type::TILDE))
         {
             if (is_struct) throw std::runtime_error("Structs have no destructor!");
+            if (has_dtor)
+                g_diags.push_back(FabError("Class '" + name + "' already has a destructor", here()));
+            has_dtor = true;
 
             if (consume(token_type::WORDS).get_text() != name)
                 throw std::runtime_error("Destructor name must match class name!");
