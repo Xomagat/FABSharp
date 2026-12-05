@@ -28,6 +28,7 @@ inline void emit_function_body(CodegenContext& ctx, llvm::Function* fn, const st
     auto saved_cls    = ctx.current_class;
     auto saved_ret    = ctx.current_ret;
     auto saved_has_try = ctx.volatile_locals;
+    auto saved_temps  = std::move(ctx.temps); ctx.temps.clear();
 
     ctx.variables.clear(); ctx.var_types.clear(); ctx.const_vars.clear();
     ctx.var_owned.clear(); ctx.scopes.clear(); ctx.try_collectors.clear();
@@ -69,6 +70,7 @@ inline void emit_function_body(CodegenContext& ctx, llvm::Function* fn, const st
     ctx.variables = saved_vars; ctx.var_types = saved_types; ctx.const_vars = saved_const;
     ctx.var_owned = saved_owned; ctx.scopes = std::move(saved_scopes); ctx.try_collectors = std::move(saved_cols);
     ctx.current_class = saved_cls; ctx.current_ret = saved_ret; ctx.volatile_locals = saved_has_try;
+    ctx.temps = std::move(saved_temps);
     if (saved_bb) ctx.builder.SetInsertPoint(saved_bb);
     else          ctx.builder.ClearInsertionPoint();
 }

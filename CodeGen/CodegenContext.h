@@ -121,6 +121,8 @@ struct CodegenContext
     llvm::Function*   init_fn   = nullptr;
     llvm::BasicBlock* init_tail = nullptr;
 
+    std::vector<ScopeVar> temps;
+    std::unordered_map<llvm::Value*, llvm::AllocaInst*> temp_flags;
     std::vector<std::vector<ScopeVar>> scopes;
     std::unordered_map<std::string, llvm::AllocaInst*> var_owned;
     std::unordered_set<llvm::Value*> owned_values;

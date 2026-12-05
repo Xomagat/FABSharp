@@ -107,7 +107,16 @@ inline void emit_rc_call(CodegenContext& ctx, const char* fn, llvm::Value* v)
 inline void emit_retain(CodegenContext& ctx, llvm::Value* v)  { emit_rc_call(ctx, "fab_retain",  v); }
 inline void emit_release(CodegenContext& ctx, llvm::Value* v) { emit_rc_call(ctx, "fab_release", v); }
 
-inline bool claim_fresh(CodegenContext& ctx, llvm::Value* v) { return ctx.owned_values.contains(v); }
+inline bool claim_fresh(CodegenContext& ctx, llvm::Value* v)
+{
+    if (!ctx.owned_values.contains(v)) return false;
+    if (auto it = ctx.temp_flags.find(v); it != ctx.temp_flags.end())
+    {
+        bool vol = ctx.volatile_locals || !ctx.try_collectors.empty();
+        ctx.builder.CreateStore(ctx.builder.getFalse(), it->second)->setVolatile(vol);
+    }
+    return true;
+}
 
 inline void emit_store_ref(CodegenContext& ctx, llvm::Value* slot, llvm::Value* v)
 {
@@ -694,10 +703,23 @@ inline void emit_raii_cleanup_var(CodegenContext& ctx, const ScopeVar& sv, llvm:
     b.SetInsertPoint(nextBB);
 }
 
+inline void release_temps(CodegenContext& ctx, size_t mark)
+{
+    if (!ctx.builder.GetInsertBlock()) { ctx.temps.resize(mark); return; }
+    while (ctx.temps.size() > mark)
+    {
+        ScopeVar sv = ctx.temps.back();
+        ctx.temps.pop_back();
+        emit_raii_cleanup_var(ctx, sv);
+    }
+}
+
 inline void raii_push_scope(CodegenContext& ctx)
 {
     ctx.scopes.emplace_back();
 }
+
+inline void adopt_fresh(CodegenContext& ctx, llvm::Value* v, const std::string& type);
 
 inline void raii_register(CodegenContext& ctx, llvm::AllocaInst* slot,
                           llvm::AllocaInst* owned, const std::string& type)
@@ -705,6 +727,21 @@ inline void raii_register(CodegenContext& ctx, llvm::AllocaInst* slot,
     ScopeVar sv{slot, owned, type};
     if (!ctx.scopes.empty()) ctx.scopes.back().push_back(sv);
     for (auto* col : ctx.try_collectors) col->push_back(sv);
+}
+
+inline void adopt_fresh(CodegenContext& ctx, llvm::Value* v, const std::string& type)
+{
+    ctx.owned_values.insert(v);
+    if (!is_rc_type(type)) return;
+    auto& b = ctx.builder;
+    bool vol = ctx.volatile_locals || !ctx.try_collectors.empty();
+    auto* slot = raii_entry_init(ctx, b.getPtrTy(), "tmp", llvm::ConstantPointerNull::get(b.getPtrTy()));
+    auto* own  = raii_entry_init(ctx, b.getInt1Ty(), "tmp.own", b.getFalse());
+    b.CreateStore(v, slot)->setVolatile(vol);
+    b.CreateStore(b.getTrue(), own)->setVolatile(vol);
+    raii_register(ctx, slot, own, type);
+    ctx.temps.push_back({slot, own, type});
+    ctx.temp_flags[v] = own;
 }
 
 inline void raii_cleanup_list(CodegenContext& ctx, const std::vector<ScopeVar>& vars,

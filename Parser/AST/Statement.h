@@ -6,6 +6,8 @@
 #include "../../CodeGen/CodegenContext.h"
 #include "../Diagnostics.h"
 
+inline void release_temps(CodegenContext& ctx, size_t mark);
+
 class Statement
 {
 private:
@@ -19,5 +21,8 @@ public:
     }
 
     void gen(CodegenContext& c) const
-    { LocScope s(loc); guard(loc, [&]{ codegen(c); }); }
+    {
+        LocScope s(loc);
+        guard(loc, [&]{ size_t mark = c.temps.size(); codegen(c); release_temps(c, mark); });
+    }
 };
