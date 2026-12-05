@@ -1,18 +1,14 @@
-class A
-{
-public:
-    A(int x) { }
-    ~A() { }
-    ~A() { }                                // ОШИБКА: уже есть деструктор
-    define f() -> int { return 1; }
-}
+class Q { public: int v; Q(int a = 7) { v = a; } }
+class Z { public: int n = 3; }                    // конструктора нет вообще
+class P { public: P(int a) { } }
 
-class B
+define main() -> int
 {
-public:
-    define f(int a) -> int { return 1; }
-    define f(int a) -> int { return 2; }    // ОШИБКА: метод уже определён
-    define f(string s) -> int { return 3; } // перегрузка по типу: допустима
+    Q q;
+    writeln q.v;            // 7 (раньше было 0)
+    Z z;
+    writeln z.n;            // 3
+    Q none = null;          // явный null по-прежнему допустим
+//  P bad;                  // ОШИБКА: Class 'P' has no default constructor: write new P(...)
+    return 0;
 }
-
-define main() -> int { return 0; }
