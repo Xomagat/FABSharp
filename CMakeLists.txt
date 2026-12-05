@@ -13,11 +13,6 @@ if (NOT WIN32)
     find_library(ZSTD_STATIC NAMES libzstd.a REQUIRED)
 endif()
 
-if (MSVC)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
-    add_compile_definitions(_ITERATOR_DEBUG_LEVEL=0)
-endif()
-
 foreach(t zstd::libzstd_shared zstd::libzstd_static)
     if (TARGET ${t})
         set_target_properties(${t} PROPERTIES
@@ -83,7 +78,7 @@ if (NOT WIN32)
         endif()
 
         file(READ "${_p}" _head LIMIT 64 HEX)
-        if (_head MATCHES "^2169726368")
+        if (_head MATCHES "^(213c61726368|7f454c46)")
             set(_files "${_p}")
         else()
             file(READ "${_p}" _txt)
@@ -129,7 +124,7 @@ if (MSVC)
 
     target_compile_definitions(fabstd PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 
-    target_compile_options(fabstd PRIVATE /Zl /GS- /utf-8 /O2 /GR-)
+    target_compile_options(fabstd PRIVATE /Zl /GS- /utf-8 /EHs-c- /GR-)
 else()
     target_compile_options(fabstd PRIVATE -O2 -fno-exceptions -fno-rtti -fno-math-errno
             -fno-stack-protector -ffunction-sections -fdata-sections)

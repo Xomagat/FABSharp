@@ -248,7 +248,9 @@ public:
 
         if (!context.builder.GetInsertBlock()->getTerminator())
         {
-            if (type == "void")
+            if (is_main)
+                context.builder.CreateRet(context.builder.getInt32(0));
+            else if (type == "void")
                 context.builder.CreateRetVoid();
             else
                 context.builder.CreateRet(llvm::Constant::getNullValue(type_to_llvm(type, context.builder)));

@@ -50,7 +50,8 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
     llvm::Module module("fabsharp_module", context);
     llvm::IRBuilder<> builder(context);
 
-    CodegenContext ctx{context, module, builder};
+    CodegenContext ctx{ context, module, builder };
+    struct CtxReset { ~CtxReset() { g_ctx = nullptr; } } ctx_reset;
     g_ctx = &ctx;
 
     ctx.init_fn = llvm::Function::Create(
@@ -78,7 +79,9 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
 
         builder.CreateCall(module.getOrInsertFunction("fab_out_init",
             llvm::FunctionType::get(builder.getVoidTy(), {}, false)));
+        builder.CreateCall(ctx.init_fn);
 
+        ctx.current_ret = "int";
         raii_push_scope(ctx);
 
         gen_all(ctx, statements, declared);
@@ -86,7 +89,8 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
         if (!g_diags.empty()) return;
 
         raii_pop_scope(ctx);
-        builder.CreateRet(builder.getInt32(0));
+        if (!builder.GetInsertBlock()->getTerminator())
+            builder.CreateRet(builder.getInt32(0));
     }
     else
     {
@@ -126,9 +130,11 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
 #else
     auto reloc = llvm::Reloc::Static;
 #endif
-    auto targetMachine = target->createTargetMachine(
+    std::unique_ptr<llvm::TargetMachine> targetMachine(target->createTargetMachine(
         targetTriple, cpu, features, llvm::TargetOptions(),
-        std::optional<llvm::Reloc::Model>(reloc));
+        std::optional<llvm::Reloc::Model>(reloc)));
+    if (!targetMachine)
+        throw std::runtime_error("Failed to create TargetMachine!");
 
     module.setDataLayout(targetMachine->createDataLayout());
     module.setTargetTriple(llvm::Triple(targetTriple));
@@ -141,7 +147,7 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
     llvm::CGSCCAnalysisManager CGAM;
     llvm::ModuleAnalysisManager MAM;
 
-    llvm::PassBuilder PB(targetMachine);
+    llvm::PassBuilder PB(targetMachine.get());
     PB.registerModuleAnalyses(MAM);
     PB.registerCGSCCAnalyses(CGAM);
     PB.registerFunctionAnalyses(FAM);

@@ -1,14 +1,11 @@
-class Q { public: int v; Q(int a = 7) { v = a; } }
-class Z { public: int n = 3; }                    // конструктора нет вообще
-class P { public: P(int a) { } }
+class Box { public: int n; Box(int x) { n = x; } define val() -> int { return n; } }
+define using(Box b) -> int { return b.val(); }
 
 define main() -> int
 {
-    Q q;
-    writeln q.v;            // 7 (раньше было 0)
-    Z z;
-    writeln z.n;            // 3
-    Q none = null;          // явный null по-прежнему допустим
-//  P bad;                  // ОШИБКА: Class 'P' has no default constructor: write new P(...)
+    writeln using(new Box(4));        // временный аргумент
+    writeln new Box(5).val();         // временный получатель
+    list<Box> l;
+    for (int i = 0; i < 3; i++) { l.addend(new Box(i)); }
     return 0;
 }

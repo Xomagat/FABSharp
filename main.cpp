@@ -282,18 +282,18 @@ int main(int argc, char** argv)
         link_args.push_back(exeFile);
 #else
         link_args = {
-            (tl / "lld-link.exe").string(),
-            (tl / "crt" / "crt2.o").string(),
-            (tl / "crt" / "crtbegin.o").string(),
-            objFile,
-            (tl / "crt" / "crtend.o").string(),
-            "/out:" + exeFile,
-            "/subsystem:console",
-            "/entry:mainCRTStartup",
-            "/LIBPATH:" + (tl / "libs").string(),
-            "libmingw32.a", "libmingwex.a", "libmsvcrt.a", "libkernel32.a", "libgcc.a",
-            "/LIBPATH:" + (exe / "lib").string(),
-            "fabstd.lib",
+    (tl / "lld-link.exe").string(),
+    (tl / "crt" / "crt2.o").string(),
+    (tl / "crt" / "crtbegin.o").string(),
+    objFile,
+    std::string("/LIBPATH:") + (exe / "lib").string(),
+    "fabstd.lib",
+    (tl / "crt" / "crtend.o").string(),
+    "/out:" + exeFile,
+    "/subsystem:console",
+    "/entry:mainCRTStartup",
+    "/LIBPATH:" + (tl / "libs").string(),
+    "libmingw32.a", "libmingwex.a", "libmsvcrt.a", "libkernel32.a", "libgcc.a",
         };
 #endif
 

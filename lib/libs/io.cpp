@@ -3,290 +3,307 @@
 //
 
 #define _NO_CRT_STDIO_INLINE
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <errno.h>
+#include <atomic>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
+
+#include "fab_cpp.h"
 
 extern "C" void* fab_list_new_string();
 extern "C" void  fab_list_addend_string(void* l, const char* v);
 
-// The `file` type: an opaque pointer to FabFile (null = not opened / error).
-// std files (stdin/stdout/stderr) are static and are never really freed.
+namespace
+{
+
 struct FabFile
 {
-    FILE*       f;
-    const char* path;
-    const char* mode;
-    bool        is_std;
+    std::FILE*   f = nullptr;
+    fab::CString path{};
+    fab::CString mode{};
+    const char*  std_path = "";
+    const char*  std_mode = "";
+    bool         is_std = false;
+
+    ~FabFile()
+    {
+        if (!is_std && f)
+        {
+            std::fclose(f);
+            f = nullptr;
+        }
+    }
+
+    const char* get_path() const noexcept { return is_std ? std_path : (path ? path.get() : ""); }
+    const char* get_mode() const noexcept { return is_std ? std_mode : (mode ? mode.get() : ""); }
 };
 
-// Helpers
-static char* dup_n(const char* s, size_t n)
+char g_err[200] = "";
+
+void format_errno(char* buf, std::size_t cap, int err) noexcept
 {
-    char* r = (char*)malloc(n + 1);
-    if (!r) return nullptr;
-    memcpy(r, s, n);
-    r[n] = '\0';
-    return r;
+#ifdef _WIN32
+    if (strerror_s(buf, cap, err) != 0) std::snprintf(buf, cap, "error %d", err);
+#elif defined(__GLIBC__) && defined(_GNU_SOURCE)
+    const char* msg = strerror_r(err, buf, cap);
+    if (msg != buf) std::snprintf(buf, cap, "%s", msg ? msg : "unknown error");
+#else
+    if (strerror_r(err, buf, cap) != 0) std::snprintf(buf, cap, "error %d", err);
+#endif
 }
 
-static char* empty() { return dup_n("", 0); }
-
-static thread_local char g_err[160] = "";
-static void set_errno(const char* what) { snprintf(g_err, sizeof g_err, "%s: %s", what, strerror(errno)); }
-static void set_msg(const char* msg)    { snprintf(g_err, sizeof g_err, "%s", msg); }
-
-static FILE* F(void* h) { return h ? ((FabFile*)h)->f : nullptr; }
-
-static FILE* need(void* h)
+void set_errno(const char* what) noexcept
 {
-    FILE* f = F(h);
+    const int err = errno;
+    char ebuf[128] = "";
+    format_errno(ebuf, sizeof(ebuf), err);
+    std::snprintf(g_err, sizeof(g_err), "%s: %s", fab::safe_cstr(what), ebuf);
+}
+
+void set_msg(const char* msg) noexcept
+{
+    std::snprintf(g_err, sizeof(g_err), "%s", fab::safe_cstr(msg));
+}
+
+inline std::FILE* get_fp(void* h) noexcept { return h ? static_cast<FabFile*>(h)->f : nullptr; }
+
+inline std::FILE* need(void* h) noexcept
+{
+    std::FILE* f = get_fp(h);
     if (!f) set_msg("file is not open");
     return f;
 }
 
-// Reads a line of any length, strips \n and \r\n. Returns nullptr on EOF.
-static char* read_line_from(FILE* f)
+bool read_line_from(std::FILE* f, char*& out)
 {
-    size_t cap = 128, len = 0;
-    char* buf = (char*)malloc(cap);
-    if (!buf) return nullptr;
-
+    fab::StringBuilder sb(128);
     int c;
-    while ((c = fgetc(f)) != EOF && c != '\n')
-    {
-        if (len + 2 > cap)
-        {
-            cap *= 2;
-            char* nb = (char*)realloc(buf, cap);
-            if (!nb) { free(buf); return nullptr; }
-            buf = nb;
-        }
-        buf[len++] = (char)c;
-    }
+    while ((c = std::fgetc(f)) != EOF && c != '\n')
+        sb.push_back(static_cast<char>(c));
 
-    if (c == EOF && len == 0) { free(buf); return nullptr; }
-    if (len && buf[len - 1] == '\r') len--;
-    buf[len] = '\0';
-    return buf;
+    if (c == EOF && sb.empty()) return false;
+    if (!sb.empty() && sb.view().back() == '\r')
+        sb.truncate(sb.size() - 1);
+    out = sb.to_bump();
+    return true;
 }
 
-// Reads everything up to EOF (works for non-seekable streams too)
-static char* read_rest(FILE* f)
+char* read_rest(std::FILE* f)
 {
-    size_t cap = 256, len = 0;
-    char* buf = (char*)malloc(cap);
-    if (!buf) return nullptr;
-
+    fab::StringBuilder sb(256);
+    char chunk[2048];
     for (;;)
     {
-        if (len + 1 >= cap)
+        const std::size_t n = std::fread(chunk, 1, sizeof(chunk), f);
+        if (n > 0) sb.append(std::string_view(chunk, n));
+        if (n < sizeof(chunk))
         {
-            cap *= 2;
-            char* nb = (char*)realloc(buf, cap);
-            if (!nb) { free(buf); return nullptr; }
-            buf = nb;
+            if (std::ferror(f)) set_errno("read");
+            break;
         }
-        size_t n = fread(buf + len, 1, cap - len - 1, f);
-        if (n == 0) break;
-        len += n;
     }
-    buf[len] = '\0';
-    return buf;
+    return sb.to_bump();
 }
 
-static void* lines_from(FILE* f)
+void* lines_from(std::FILE* f)
 {
     void* list = fab_list_new_string();
-    while (char* s = read_line_from(f))
-        fab_list_addend_string(list, s);
+    char* line = nullptr;
+    while (read_line_from(f, line))
+        fab_list_addend_string(list, line);
     return list;
 }
 
-// Open / std streams / free
+#ifdef _WIN32
+inline int       fab_fseek64(std::FILE* f, long long off, int w) { return _fseeki64(f, off, w); }
+inline long long fab_ftell64(std::FILE* f)                       { return _ftelli64(f); }
+#else
+inline int       fab_fseek64(std::FILE* f, long long off, int w) { return fseeko(f, static_cast<off_t>(off), w); }
+inline long long fab_ftell64(std::FILE* f)                       { return static_cast<long long>(ftello(f)); }
+#endif
+
+std::atomic<FabFile*> g_std[3] = {nullptr, nullptr, nullptr};
+
+void* std_file(int i)
+{
+    FabFile* cur = g_std[i].load(std::memory_order_acquire);
+    if (!cur)
+    {
+        static std::atomic<bool> lock{false};
+        while (lock.exchange(true, std::memory_order_acquire)) {}
+        cur = g_std[i].load(std::memory_order_relaxed);
+        if (!cur)
+        {
+            auto f = fab::make_unique<FabFile>();
+            f->f        = (i == 0) ? stdin : ((i == 1) ? stdout : stderr);
+            f->std_path = (i == 0) ? "<stdin>" : ((i == 1) ? "<stdout>" : "<stderr>");
+            f->std_mode = (i == 0) ? "r" : "w";
+            f->is_std   = true;
+            cur = f.release();
+            g_std[i].store(cur, std::memory_order_release);
+        }
+        lock.store(false, std::memory_order_release);
+    }
+    return cur;
+}
+
+bool write_mode(const char* path, const char* text, const char* mode)
+{
+    if (!path || !*path) { set_msg("empty path"); return false; }
+    fab::FilePtr f(std::fopen(path, mode));
+    if (!f) { set_errno(path); return false; }
+    const std::string_view sv = fab::safe_sv(text);
+    bool ok = sv.empty() || std::fwrite(sv.data(), 1, sv.size(), f.get()) == sv.size();
+    std::FILE* raw = f.release();
+    if (std::fclose(raw) != 0) ok = false;
+    return ok;
+}
+
+} // namespace
+
 extern "C" void* fab_file_open(const char* p, const char* m)
 {
     if (!p || !m) { set_msg("file_open: null argument"); return nullptr; }
-
-    FILE* f = fopen(p, m);
+    fab::FilePtr f(std::fopen(p, m));
     if (!f) { set_errno(p); return nullptr; }
 
-    FabFile* h = (FabFile*)malloc(sizeof(FabFile));
-    if (!h) { fclose(f); set_msg("out of memory"); return nullptr; }
-
-    h->f      = f;
-    h->path   = dup_n(p, strlen(p));
-    h->mode   = dup_n(m, strlen(m));
+    auto h = fab::make_unique<FabFile>();
+    h->f      = f.release();
+    h->path   = fab::heap_dup(p);
+    h->mode   = fab::heap_dup(m);
     h->is_std = false;
-    return h;
-}
-
-static FabFile g_std[3];
-
-static void* std_file(int i)
-{
-    FabFile& s = g_std[i];
-    if (!s.f)
-    {
-        s.f      = (i == 0) ? stdin : (i == 1) ? stdout : stderr;
-        s.path   = (i == 0) ? "<stdin>" : (i == 1) ? "<stdout>" : "<stderr>";
-        s.mode   = (i == 0) ? "r" : "w";
-        s.is_std = true;
-    }
-    return &s;
+    return h.release();
 }
 
 extern "C" void* fab_file_stdin()  { return std_file(0); }
 extern "C" void* fab_file_stdout() { return std_file(1); }
 extern "C" void* fab_file_stderr() { return std_file(2); }
 
-// Used by `delete f;` and by class destructors. Null-safe, closes if still open.
 extern "C" void fab_file_free(void* h)
 {
     if (!h) return;
-    FabFile* x = (FabFile*)h;
+    auto* x = static_cast<FabFile*>(h);
     if (x->is_std) return;
-
-    if (x->f) fclose(x->f);
-    free((void*)x->path);
-    free((void*)x->mode);
-    free(x);
+    fab::UniquePtr<FabFile> guard(x);
 }
 
-// State
 extern "C" bool fab_file_close(void* h)
 {
     if (!h) { set_msg("file is not open"); return false; }
-    FabFile* x = (FabFile*)h;
+    auto* x = static_cast<FabFile*>(h);
     if (!x->f) { set_msg("file is already closed"); return false; }
-
-    if (x->is_std) return fflush(x->f) == 0;
-
-    bool ok = fclose(x->f) == 0;
+    if (x->is_std) return std::fflush(x->f) == 0;
+    const bool ok = std::fclose(x->f) == 0;
     x->f = nullptr;
     return ok;
 }
 
-extern "C" bool fab_file_is_open(void* h) { return F(h) != nullptr; }
+extern "C" bool fab_file_is_open(void* h) { return get_fp(h) != nullptr; }
 
-// Peeks one char, so it is true right after the last line is read
 extern "C" bool fab_file_eof(void* h)
 {
-    FILE* f = F(h);
+    std::FILE* f = get_fp(h);
     if (!f) return true;
-    int c = fgetc(f);
+    const int c = std::fgetc(f);
     if (c == EOF) return true;
-    ungetc(c, f);
+    std::ungetc(c, f);
     return false;
 }
 
 extern "C" bool fab_file_flush(void* h)
 {
-    FILE* f = need(h);
-    return f && fflush(f) == 0;
+    std::FILE* f = need(h);
+    return f && std::fflush(f) == 0;
 }
 
-extern "C" const char* fab_file_path(void* h) { return h ? ((FabFile*)h)->path : ""; }
-extern "C" const char* fab_file_mode(void* h) { return h ? ((FabFile*)h)->mode : ""; }
+extern "C" const char* fab_file_path(void* h)
+{
+    return h ? fab::bump_dup(static_cast<FabFile*>(h)->get_path()) : "";
+}
 
-// Reading
+extern "C" const char* fab_file_mode(void* h)
+{
+    return h ? fab::bump_dup(static_cast<FabFile*>(h)->get_mode()) : "";
+}
+
 extern "C" char* fab_file_get_line(void* h)
 {
-    FILE* f = need(h);
-    if (!f) return empty();
-    char* s = read_line_from(f);
-    return s ? s : empty();
+    std::FILE* f = need(h);
+    if (!f) return fab::bump_empty();
+    char* s = nullptr;
+    return read_line_from(f, s) ? s : fab::bump_empty();
 }
 
-// '\0' on EOF
 extern "C" char fab_file_get_char(void* h)
 {
-    FILE* f = need(h);
+    std::FILE* f = need(h);
     if (!f) return '\0';
-    int c = fgetc(f);
-    return c == EOF ? '\0' : (char)c;
+    const int c = std::fgetc(f);
+    return c == EOF ? '\0' : static_cast<char>(c);
 }
 
 extern "C" char* fab_file_read(void* h, int n)
 {
-    FILE* f = need(h);
-    if (!f || n <= 0) return empty();
-
-    char* r = (char*)malloc((size_t)n + 1);
-    if (!r) return empty();
-
-    size_t got = fread(r, 1, (size_t)n, f);
-    r[got] = '\0';
-    return r;
+    std::FILE* f = need(h);
+    if (!f || n <= 0) return fab::bump_empty();
+    const auto want = static_cast<std::size_t>(n);
+    auto buf = fab::make_raw_array<char>(want + 1);
+    const std::size_t got = std::fread(buf.get(), 1, want, f);
+    return fab::bump_dup(std::string_view(buf.get(), got));
 }
 
 extern "C" char* fab_file_read_all(void* h)
 {
-    FILE* f = need(h);
-    if (!f) return empty();
-    char* s = read_rest(f);
-    return s ? s : empty();
+    std::FILE* f = need(h);
+    return f ? read_rest(f) : fab::bump_empty();
 }
 
 extern "C" void* fab_file_lines(void* h)
 {
-    FILE* f = need(h);
-    if (!f) return fab_list_new_string();
-    return lines_from(f);
+    std::FILE* f = need(h);
+    return f ? lines_from(f) : fab_list_new_string();
 }
 
-// Writing
 extern "C" bool fab_file_put(void* h, const char* s)
 {
-    FILE* f = need(h);
-    return f && s && fputs(s, f) >= 0;
+    std::FILE* f = need(h);
+    return f && s && std::fputs(s, f) >= 0;
 }
 
 extern "C" bool fab_file_putln(void* h, const char* s)
 {
-    FILE* f = need(h);
-    return f && s && fputs(s, f) >= 0 && fputc('\n', f) >= 0;
+    std::FILE* f = need(h);
+    return f && s && std::fputs(s, f) >= 0 && std::fputc('\n', f) >= 0;
 }
 
 extern "C" bool fab_file_put_char(void* h, char c)
 {
-    FILE* f = need(h);
-    return f && fputc((unsigned char)c, f) != EOF;
+    std::FILE* f = need(h);
+    return f && std::fputc(static_cast<unsigned char>(c), f) != EOF;
 }
 
-#ifdef _WIN32
-static inline int       fab_fseek64(FILE* f, long long off, int w) { return _fseeki64(f, off, w); }
-static inline long long fab_ftell64(FILE* f)                       { return _ftelli64(f); }
-#else
-static inline int       fab_fseek64(FILE* f, long long off, int w) { return fseeko(f, (off_t)off, w); }
-static inline long long fab_ftell64(FILE* f)                       { return (long long)ftello(f); }
-#endif
-
-// Position
 extern "C" long long fab_file_size(void* h)
 {
-    FILE* f = need(h);
+    std::FILE* f = need(h);
     if (!f) return -1;
-
-    long long cur = fab_ftell64(f);
+    const long long cur = fab_ftell64(f);
     if (cur < 0 || fab_fseek64(f, 0, SEEK_END) != 0) { set_errno("size"); return -1; }
-
-    long long n = fab_ftell64(f);
+    const long long n = fab_ftell64(f);
     fab_fseek64(f, cur, SEEK_SET);
     return n;
 }
 
 extern "C" long long fab_file_tell(void* h)
 {
-    FILE* f = need(h);
-    if (!f) return -1;
-    return fab_ftell64(f);
+    std::FILE* f = need(h);
+    return f ? fab_ftell64(f) : -1;
 }
 
 extern "C" bool fab_file_seek(void* h, long long pos)
 {
-    FILE* f = need(h);
+    std::FILE* f = need(h);
     if (!f) return false;
     if (fab_fseek64(f, pos, SEEK_SET) == 0) return true;
     set_errno("seek");
@@ -297,49 +314,32 @@ extern "C" bool fab_file_seek_i(void* h, int pos) { return fab_file_seek(h, pos)
 
 extern "C" void fab_file_rewind(void* h)
 {
-    FILE* f = need(h);
-    if (f) rewind(f);
+    std::FILE* f = need(h);
+    if (f) std::rewind(f);
 }
 
-// Paths (no handle needed)
 extern "C" bool fab_path_exists(const char* path)
 {
     if (!path || !*path) return false;
-    FILE* f = fopen(path, "rb");
-    if (!f) return false;
-    fclose(f);
-    return true;
+    fab::FilePtr f(std::fopen(path, "rb"));
+    return f != nullptr;
 }
 
 extern "C" long long fab_path_size(const char* path)
 {
     if (!path || !*path) { set_msg("empty path"); return -1; }
-    FILE* f = fopen(path, "rb");
+    fab::FilePtr f(std::fopen(path, "rb"));
     if (!f) { set_errno(path); return -1; }
-    if (fab_fseek64(f, 0, SEEK_END) != 0) { set_errno(path); fclose(f); return -1; }
-    long long n = fab_ftell64(f);
-    fclose(f);
-    return n;
+    if (fab_fseek64(f.get(), 0, SEEK_END) != 0) { set_errno(path); return -1; }
+    return fab_ftell64(f.get());
 }
 
 extern "C" char* fab_path_read(const char* path)
 {
-    if (!path || !*path) { set_msg("empty path"); return empty(); }
-    FILE* f = fopen(path, "rb");
-    if (!f) { set_errno(path); return empty(); }
-    char* s = read_rest(f);
-    fclose(f);
-    return s ? s : empty();
-}
-
-static bool write_mode(const char* path, const char* text, const char* mode)
-{
-    if (!path || !*path) { set_msg("empty path"); return false; }
-    if (!text) text = "";
-    FILE* f = fopen(path, mode);
-    if (!f) { set_errno(path); return false; }
-    bool ok = fputs(text, f) >= 0;
-    return fclose(f) == 0 && ok;
+    if (!path || !*path) { set_msg("empty path"); return fab::bump_empty(); }
+    fab::FilePtr f(std::fopen(path, "rb"));
+    if (!f) { set_errno(path); return fab::bump_empty(); }
+    return read_rest(f.get());
 }
 
 extern "C" bool fab_path_write(const char* p, const char* t)  { return write_mode(p, t, "wb"); }
@@ -348,17 +348,15 @@ extern "C" bool fab_path_append(const char* p, const char* t) { return write_mod
 extern "C" void* fab_path_lines(const char* path)
 {
     if (!path || !*path) { set_msg("empty path"); return fab_list_new_string(); }
-    FILE* f = fopen(path, "rb");
+    fab::FilePtr f(std::fopen(path, "rb"));
     if (!f) { set_errno(path); return fab_list_new_string(); }
-    void* list = lines_from(f);
-    fclose(f);
-    return list;
+    return lines_from(f.get());
 }
 
 extern "C" bool fab_path_delete(const char* path)
 {
     if (!path || !*path) { set_msg("empty path"); return false; }
-    if (remove(path) == 0) return true;
+    if (std::remove(path) == 0) return true;
     set_errno(path);
     return false;
 }
@@ -366,9 +364,9 @@ extern "C" bool fab_path_delete(const char* path)
 extern "C" bool fab_path_rename(const char* from, const char* to)
 {
     if (!from || !to || !*from || !*to) { set_msg("empty path"); return false; }
-    if (rename(from, to) == 0) return true;
+    if (std::rename(from, to) == 0) return true;
     set_errno(from);
     return false;
 }
 
-extern "C" const char* fab_io_error() { return g_err; }
+extern "C" const char* fab_io_error() { return fab::bump_dup(g_err); }

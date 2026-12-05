@@ -21,7 +21,7 @@ struct FabTry
 static_assert(sizeof(FabTry)  <= FAB_TRY_BYTES, "FabTry does not fit into the alloca of the compiler: raise FAB_TRY_BYTES in both places");
 static_assert(alignof(FabTry) <= 16,            "FabTry alignment is too big");
 
-static thread_local FabTry* g_top = nullptr;
+static FabTry* g_top = nullptr;
 
 extern "C" void fab_try_push(FabTry* t)
 {
