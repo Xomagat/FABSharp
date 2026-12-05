@@ -306,7 +306,8 @@ public:
                         || sym.starts_with("fab_list_max_")    || sym.starts_with("fab_list_pop_")
                         || sym.starts_with("fab_dict_get_")    || sym.starts_with("fab_dict_value_at_")
                         || sym.starts_with("fab_dict_pop_")    || sym.starts_with("fab_json_ref_");
-            if (!borrows) ctx.owned_values.insert(r);
+            bool transfers = is_rc_type(info.return_type) && sym.starts_with("fab_list_pop_");
+            if (!borrows || transfers) ctx.owned_values.insert(r);
         }
         return r;
     }

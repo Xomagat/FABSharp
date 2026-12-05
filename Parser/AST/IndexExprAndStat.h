@@ -55,7 +55,8 @@ public:
         v = coerceToType(v, et, b);
 
         llvm::Value* data = b.CreateLoad(b.getPtrTy(), base, "list.data");
-        b.CreateStore(v, b.CreateGEP(et, data, idx, "list.elem"));
+        llvm::Value* ep = b.CreateGEP(et, data, idx, "list.elem");
+        if (is_rc_type(elem)) emit_store_ref(ctx, ep, v); else b.CreateStore(v, ep);
     }
 
     llvm::Value* codegen_ptr(CodegenContext& ctx, std::string& elem_out) const
@@ -125,7 +126,7 @@ public:
             emit_null_check(ctx, base, "Null reference: dict index");
             llvm::Value* kv = index->codegen_expected(ctx, k);
             if (is_struct(v)) return emit_struct_dict_method(ctx, base, t, "get", {kv});
-            StdlibFunctionInfo info{"fab_dict_get_" + k + "_" + list_sym(v), v, {t, k}};
+            StdlibFunctionInfo info{"fab_dict_get_" + k + "_" + dict_sym(v), v, {t, k}};
             return FunctionalExpression::emit_stdlib_call(ctx, info, {base, kv});
         }
 

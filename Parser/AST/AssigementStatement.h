@@ -123,8 +123,14 @@ inline void emit_drop_fresh(CodegenContext& ctx, llvm::Value* v)
 
 inline std::string list_sym(const std::string& elem)
 {
+    if (is_rc_type(elem)) return "obj";
     if (is_class(elem) || is_container(elem) || is_lib_type(elem)) return "ptr";
     return elem;
+}
+inline std::string dict_sym(const std::string& v)
+{
+    if (is_class(v) || is_container(v) || is_lib_type(v)) return "ptr";
+    return v;
 }
 
 inline void check_elem(const std::string& what, const std::string& t, bool key)
@@ -175,7 +181,7 @@ inline llvm::Value* emit_container_new(CodegenContext& ctx, const std::string& t
     check_elem("dict key", k, true); check_elem("dict value", v, false);
     auto& b = ctx.builder;
     auto fn = ctx.module.getOrInsertFunction(
-    "fab_dict_new_" + k + "_" + list_sym(v),
+    "fab_dict_new_" + k + "_" + dict_sym(v),
         llvm::FunctionType::get(b.getPtrTy(), {}, false));
     llvm::Value* r = b.CreateCall(fn);
     ctx.value_types[r] = t;
@@ -199,7 +205,7 @@ inline bool emit_container_print(CodegenContext& ctx, llvm::Value* val, const st
         auto [k, v] = dict_kv(t);
         if (is_struct(v))
             throw std::runtime_error("Cannot print " + t + ": print the fields in a foreach loop");
-        sym = "fab_dict_print_" + k + "_" + list_sym(v);
+        sym = "fab_dict_print_" + k + "_" + dict_sym(v);
     }
     else return false;
 
@@ -372,12 +378,12 @@ inline void emit_free_container(CodegenContext& ctx, llvm::Value* v, const std::
     auto& b = ctx.builder;
     std::string sym;
     if (t.starts_with("list<"))
-        sym = "fab_list_free_" + list_sym(list_elem(t));
+        sym = "fab_list_free_" + dict_sym(list_elem(t));
     else
     {
         auto [k, val] = dict_kv(t);
         sym = is_struct(val) ? "fab_sdict_free_" + k
-                             : "fab_dict_free_" + k + "_" + list_sym(val);
+                             : "fab_dict_free_" + k + "_" + dict_sym(val);
     }
     auto fn = ctx.module.getOrInsertFunction(sym,
         llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false));
@@ -734,7 +740,10 @@ inline void raii_release_var(CodegenContext& ctx, const std::string& name)
 inline void raii_release_expr(CodegenContext& ctx, const Expression& e)
 {
     std::string n = e.var_name();
-    if (!n.empty()) raii_release_var(ctx, n);
+    if (n.empty()) return;
+    auto t = ctx.var_types.find(n);
+    if (t != ctx.var_types.end() && is_rc_type(t->second)) return;
+    raii_release_var(ctx, n);
 }
 
 inline std::vector<std::string> ns_candidates(CodegenContext& ctx, const std::string& name)

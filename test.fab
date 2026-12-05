@@ -1,12 +1,14 @@
-class Node { public: int v; Node next; Node(int x) { v = x; } }
+class Item { public: int id; Item(int i) { id = i; } }
 
 define main() -> int
 {
-    Node a = new Node(1);
-    a.next = new Node(2);
-    a.next = new Node(3);          // старый узел 2 освобождается
-    Node keep = a.next;            // +1 на узел 3
-    a.next = null;                 // поле отпускает, но keep держит
-    writeln keep.v;                // 3
-    return 0;                      // всё освобождено, включая вложенные
+    list<Item> l;
+    l.addend(new Item(1));         // список берёт единицу, свежую отпускаем
+    Item x = new Item(2);
+    l.addend(x);                   // +1
+    l.set(0, new Item(3));         // старый Item(1) освобождается
+    Item p = l.pop();              // владение уходит к p
+    writeln p.id;                  // 2
+    l.clear();                     // Item(3) освобождается
+    return 0;                      // p и x отпускают Item(2)
 }
