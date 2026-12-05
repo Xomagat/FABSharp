@@ -853,8 +853,9 @@ public:
             {
                 alloc = raii_entry_init(context, b.getPtrTy(), name, llvm::ConstantPointerNull::get(b.getPtrTy()));
                 auto* own = raii_entry_init(context, b.getInt1Ty(), name + ".own", b.getFalse());
+                if (is_rc_type(real) && !claim_fresh(context, val)) emit_retain(context, val);
                 b.CreateStore(val, alloc)->setVolatile(vol);
-                b.CreateStore(b.getInt1(context.owned_values.contains(val)), own)->setVolatile(vol);
+                b.CreateStore(b.getInt1(is_rc_type(real) || context.owned_values.contains(val)), own)->setVolatile(vol);
                 context.var_owned[name] = own;
                 raii_register(context, alloc, own, real);
             }
@@ -933,6 +934,17 @@ public:
             auto oit = context.var_owned.find(name);
             if (oit != context.var_owned.end())
             {
+                if (is_rc_type(vt))
+                {
+                    auto& b = context.builder;
+                    if (expression->var_name() == name) return;
+                    if (!claim_fresh(context, val)) emit_retain(context, val);
+                    emit_raii_cleanup_var(context, {it->second, oit->second, vt});
+                    b.CreateStore(val, it->second)->setVolatile(vol);
+                    b.CreateStore(b.getTrue(), oit->second)->setVolatile(vol);
+                    return;
+                }
+
                 auto& b = context.builder;
                 std::string src_name = expression->var_name();
                 if (src_name == name) return;
@@ -1015,8 +1027,10 @@ public:
             }
 
             val = coerceToType(val, llvmType, b);
+            if (is_rc_type(type) && !claim_fresh(context, val)) emit_retain(context, val);
             b.CreateStore(val, alloc)->setVolatile(raii ? vol : context.volatile_locals);
-            if (own) b.CreateStore(b.getInt1(context.owned_values.contains(val)), own)->setVolatile(vol);
+            if (own) b.CreateStore(b.getInt1(is_rc_type(type) || context.owned_values.contains(val)), own)
+                         ->setVolatile(vol);
         }
 
         if (is_const)
