@@ -1,12 +1,12 @@
-class Node { public: int v; Node(int x) { v = x; } }
+class Node { public: int v; Node next; Node(int x) { v = x; } }
 
 define main() -> int
 {
-    Node a = new Node(1);   // свежее: забираем единицу
-    Node b = a;             // алиас: +1
-    Node c = null;
-    c = b;                  // присваивание: +1
-    delete a;               // -1: объект жив (b и c)
-    writeln c.v;            // 1
-    return 0;               // b и c отпускают → освобождение
+    Node a = new Node(1);
+    a.next = new Node(2);
+    a.next = new Node(3);          // старый узел 2 освобождается
+    Node keep = a.next;            // +1 на узел 3
+    a.next = null;                 // поле отпускает, но keep держит
+    writeln keep.v;                // 3
+    return 0;                      // всё освобождено, включая вложенные
 }

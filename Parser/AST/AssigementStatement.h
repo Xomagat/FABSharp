@@ -109,6 +109,15 @@ inline void emit_release(CodegenContext& ctx, llvm::Value* v) { emit_rc_call(ctx
 
 inline bool claim_fresh(CodegenContext& ctx, llvm::Value* v) { return ctx.owned_values.contains(v); }
 
+inline void emit_store_ref(CodegenContext& ctx, llvm::Value* slot, llvm::Value* v)
+{
+    auto& b = ctx.builder;
+    if (!claim_fresh(ctx, v)) emit_retain(ctx, v);
+    llvm::Value* old = b.CreateLoad(b.getPtrTy(), slot);
+    b.CreateStore(v, slot);
+    emit_release(ctx, old);
+}
+
 inline void emit_drop_fresh(CodegenContext& ctx, llvm::Value* v)
 { if (claim_fresh(ctx, v)) emit_release(ctx, v); }
 
@@ -889,6 +898,11 @@ public:
                                             : llvm::Constant::getNullValue(lt))
                         : expression->codegen_expected(context, ft);
                     if (!expression->is_null_literal()) check_class_assign(context, val, ft);
+                    if (is_rc_type(ft))
+                    {
+                        emit_store_ref(context, p, coerceToType(val, lt, context.builder));
+                        return;
+                    }
                     raii_release_expr(context, *expression);
                     context.builder.CreateStore(coerceToType(val, lt, context.builder), p);
                     return;

@@ -41,11 +41,13 @@ public:
         {
             auto& f = ci.fields[i];
             if (f.owner != cls) continue;
-            auto* p = b.CreateStructGEP(ci.st, self, (unsigned)i + 1);
+            auto* p = b.CreateStructGEP(ci.st, self, (unsigned)i + ci.off);
             if (is_container(f.type))
                 emit_free_container(ctx, b.CreateLoad(b.getPtrTy(), p), f.type);
             else if (is_lib_type(f.type) && !lib_free_symbol(f.type).empty())
                 emit_free_lib(ctx, b.CreateLoad(b.getPtrTy(), p), f.type);
+            else if (is_rc_type(f.type))
+                emit_release(ctx, b.CreateLoad(b.getPtrTy(), p));
         }
         if (!parent.empty())
             b.CreateCall(get_class(ctx, parent).dtor, {self});
@@ -399,11 +401,12 @@ class FieldExpression : public Expression
 public:
     FieldExpression(std::unique_ptr<Expression> t, std::string n) : target(std::move(t)), name(std::move(n)) {}
 
-    llvm::Value* codegen_ptr(CodegenContext& ctx, std::string& ftype) const
+    llvm::Value* codegen_ptr(CodegenContext& ctx, std::string& ftype, bool* in_struct = nullptr) const
     {
         std::string cls;
         llvm::Value* obj = emit_base(ctx, *target, cls);
         if (!is_class(cls)) throw std::runtime_error("Type '" + cls + "' has no fields!");
+        if (in_struct) *in_struct = is_struct(cls);
         return emit_field_ptr(ctx, obj, cls, name, ftype, is_struct(cls));
     }
 
@@ -436,14 +439,17 @@ public:
     {
         auto* fe = dynamic_cast<const FieldExpression*>(target.get());
         std::string ft;
-        llvm::Value* ptr = fe->codegen_ptr(ctx, ft);
+        bool in_struct = false;
+        llvm::Value* ptr = fe->codegen_ptr(ctx, ft, &in_struct);
         llvm::Type* lt = type_to_llvm(ft, ctx.builder);
-
         llvm::Value* v = value->is_null_literal() ? llvm::Constant::getNullValue(lt)
                                                   : value->codegen_expected(ctx, ft);
         if (!value->is_null_literal()) check_class_assign(ctx, v, ft);
+        v = coerceToType(v, lt, ctx.builder);
+
+        if (is_rc_type(ft) && !in_struct) { emit_store_ref(ctx, ptr, v); return; }
         raii_release_expr(ctx, *value);
-        ctx.builder.CreateStore(coerceToType(v, lt, ctx.builder), ptr);
+        ctx.builder.CreateStore(v, ptr);
     }
 };
 
