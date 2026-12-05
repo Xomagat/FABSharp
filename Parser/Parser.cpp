@@ -747,7 +747,7 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
             d.defaults  = std::move(ad);
             d.base_args = std::move(base_args);
             d.has_try   = saw_try;
-            cls->set_ctor(std::move(d));
+            cls->add_ctor(std::move(d));
             continue;
         }
 

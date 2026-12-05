@@ -1,11 +1,20 @@
-class Box { public: int n; Box(int x) { n = x; } define val() -> int { return n; } }
-define using(Box b) -> int { return b.val(); }
+class Point
+{
+public:
+    int x; int y;
+
+    Point()                 { x = 0; y = 0; }
+    Point(int v)            { x = v; y = v; }
+    Point(int a, int b)     { x = a; y = b; }
+    Point(string s)         { x = s.length(); y = 0; }
+}
 
 define main() -> int
 {
-    writeln using(new Box(4));        // временный аргумент
-    writeln new Box(5).val();         // временный получатель
-    list<Box> l;
-    for (int i = 0; i < 3; i++) { l.addend(new Box(i)); }
+    Point a;                       // Point()
+    Point b = new Point(5);        // Point(int)
+    Point c = new Point(1, 2);     // Point(int, int)
+    Point d = new Point("hello");  // Point(string)
+    Point e = new Point(b=7, a=3);  // именованные тоже работают
     return 0;
 }

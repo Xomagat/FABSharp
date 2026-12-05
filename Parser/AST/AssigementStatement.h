@@ -486,22 +486,7 @@ inline llvm::Value* emit_object_alloc(CodegenContext& ctx, const std::string& cl
     return obj;
 }
 
-inline void emit_default_ctor(CodegenContext& ctx, const std::string& cls, llvm::Value* obj)
-{
-    auto& ci = get_class(ctx, cls);
-    if (!ci.ctor) return;
-
-    std::vector<llvm::Value*> vals{obj};
-    for (size_t p = 0; p < ci.ctor_args.size(); ++p)
-    {
-        if (p >= ci.ctor_defaults.size() || !ci.ctor_defaults[p])
-            throw std::runtime_error("Class '" + cls + "' has no default constructor: write new "
-                                     + cls + "(...)");
-        llvm::Value* d = ci.ctor_defaults[p]->codegen_expected(ctx, ci.ctor_args[p]);
-        vals.push_back(coerceToType(d, type_to_llvm(ci.ctor_args[p], ctx.builder), ctx.builder));
-    }
-    ctx.builder.CreateCall(ci.ctor, vals);
-}
+inline void emit_default_ctor(CodegenContext& ctx, const std::string& cls, llvm::Value* obj);
 
 inline llvm::Value* emit_stdlib_const(CodegenContext& ctx, const StdlibVarInfo& v)
 {
