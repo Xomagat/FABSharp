@@ -1,9 +1,9 @@
 # FAB#
 
-*Programming language documentation · version 0.4*
+*Programming language documentation · version 0.5*
 
 > [!WARNING]
-> FAB# is under active development. In version 0.4, the syntax and feature set may still change, so check the documentation when you update the compiler.
+> FAB# is under active development. In version 0.5, the syntax and feature set may still change, so check the documentation when you update the compiler.
 
 ## Contents
 
@@ -40,7 +40,7 @@ The idea is simple: as little ceremony as possible. No mandatory headers or "mag
 | What | How |
 |---|---|
 | File extension | `.fab` |
-| Language version | 0.4 |
+| Language version | 0.5 |
 | Platforms | Windows and Linux (x86-64) |
 | Compilation result | a standalone executable file |
 | Entry point | the `main` function or code right in the file |
@@ -49,7 +49,7 @@ The idea is simple: as little ceremony as possible. No mandatory headers or "mag
 | Comments | `// line` and `/* block */` |
 
 > [!NOTE]
-> **What's new in 0.4:** the `++` and `--` operators, template strings `$"..{x}.."`, string comparison via `==` and `<`, the `for (x in list)` loop, namespaces (`namespace`), `throw`, named arguments `f(b = 2)`, default values for methods and constructors, initial field values, bounds checking for lists, division by zero, and null references, nice error messages pointing to the exact place in the code, the `bits`, `strbuf`, and `thread` libraries, plus faster output and string handling. See the full list in [Version history](#version-history).
+> **What's new in 0.5:** `try` / `catch` / `finally` with typed `catch (T e)`, `struct` value types, `enum`, `protected` visibility, explicit conversions `cast<type>(x)`, `await` for thread results, unsigned integer types `un int` / `un short` / `un long`, the conditional operator `a ? b : c`, printing objects via `to_str()`, base prefixes `0x` / `0b` / `0o` for numbers, and new libraries `convert`, `json`, `path`. See the full list in [Version history](#version-history).
 
 ## Quick start
 
@@ -130,7 +130,7 @@ Bye!
 | list | `writeln [1, 2];` | `[1, 2]` |
 | dictionary | `writeln d;` | `{a: 1, b: 2}` |
 
-Objects of your own classes and library types (`file`, `date`, `time`, `strbuf`, `thread`...) are not printed directly: print their fields or a method's result (`d.to_str()`), or use a template string.
+Objects of your own classes are printed via a `to_str() -> string` method if the class defines one (see [Classes](#classes)); otherwise they aren't printed directly. Library types (`file`, `date`, `time`, `strbuf`, `thread`...) are printed via their `to_str()` where provided, or you print fields / a method result, or use a template string. Enum values print as the member name.
 
 > [!NOTE]
 > Floating-point numbers are printed with maximum precision: `double` — up to 17 significant digits, `float` — up to 9, `long double` — up to 21. So `writeln 4.0;` prints `4`, and `writeln 3.14;` may show `3.1400000000000001` — that's a feature of binary representation, not a bug. Inside lists and dictionaries, floating-point numbers are printed with six digits after the decimal point (`[1.500000]`).
@@ -160,7 +160,7 @@ Rules:
 
 - inside `{ }` there can be any expression, including a function or method call and a string in quotes;
 - to print a brace itself, double it: `{{` and `}}`;
-- strings, numbers, `bool`, `char`, as well as `date`, `time`, and `strbuf` can be interpolated; lists and dictionaries cannot (use `join()`);
+- strings, numbers, `bool`, `char`, `enum` values, as well as `date`, `time`, `strbuf`, and class objects with `to_str() -> string` can be interpolated; lists and dictionaries cannot (use `join()`);
 - regular escape sequences (`\n`, `\t`, `\"`) work inside templates;
 - a template can be used anywhere a string is needed: `string s = $"x = {x}";`.
 
@@ -175,6 +175,7 @@ Rules:
 | `\a` | beep |
 | `\"` | a quote inside a string |
 | `\'` | an apostrophe inside a character |
+| `\\` | a backslash |
 
 Several string literals in a row are concatenated into one, even if they are on different lines. This is handy for long text:
 
@@ -208,16 +209,17 @@ A variable is a little box with a name that holds a value. The type of the box i
 | `short` | 16 bits | small integers | `short s = 7;` |
 | `double` | 64 bits | floating-point numbers (about 15-17 significant digits) | `double d = 3.14159;` |
 | `float` | 32 bits | floating-point numbers with lower precision | `float f = 1.5;` |
-| `long double` | 80 bits | high-precision floating-point numbers (x87) | `long double e = 1.5L;` |
+| `long double` | 80-bit (x87 extended) precision; `size_of` is 16 on x86-64 | high-precision floating-point numbers | `long double e = 1.5L;` |
 | `bool` | 1 bit | `true` or `false` | `bool ready = true;` |
 | `char` | 8 bits | one character | `char c = 'a';` |
+| `un int`, `un short`, `un long` | 32 / 16 / 64 bits | unsigned integers (see [Unsigned integers](#unsigned-integers)) | `un int u = 4000000000;` |
 | `string` | — | text | `string name = "FAB#";` |
 | `list<T>` | — | a list of values of type `T` | `list<int> nums = [1, 2, 3];` |
 | `dict<K,V>` | — | a "key → value" dictionary | `dict<string, int> ages = {"Anna": 20};` |
 | `auto` | — | the type is taken from the value on the right | `auto n = 5;` |
 | `void` | — | "nothing": only as a function return type | `define f() -> void` |
 
-Besides these, there are types you declare yourself ([classes](#classes)) and library types: `file` from `io`, `date` and `time` from `date`, `strbuf` from `strbuf`, `thread` and `mutex` from `thread`.
+Besides these, there are types you declare yourself ([classes](#classes), [structures](#structures-struct), [enums](#enumerations-enum)) and library types: `file` from `io`, `date` and `time` from `date`, `strbuf` from `strbuf`, `thread` and `mutex` from `thread`, `json` from `json`, `radixnum` / `hex` / `oct` / `bin` from `convert`, `fileinfo` / `tempdir` from `path` (see [Libraries](#libraries-and-modules)).
 
 ### Declaration and assignment
 
@@ -227,7 +229,7 @@ double pi = 3.14159;
 string name = "FAB#";
 bool ready = true;
 char grade = 'A';
-int color = #FF8800;    // a hexadecimal number starts with #
+int color = 0xFF8800;   // a hexadecimal number starts with 0x
 int counter;            // without a value: it will hold 0
 
 age = 21;               // a new value
@@ -283,7 +285,29 @@ double d = 5;      // becomes 5
 int n = 3.99;      // becomes 3: the fractional part is dropped, no rounding
 ```
 
-For explicit conversions, every type has methods `to_int()`, `to_double()` and others; see [Type methods](#type-methods).
+For explicit conversions, every type has methods `to_int()`, `to_double()` and others; see [Type methods](#type-methods). There is also the explicit `cast<type>(value)` form; see [Low-level features](#low-level-features).
+
+### Unsigned integers
+
+Prefixing an integer type with the keyword `un` (note the space) gives an unsigned integer type. Unsigned values can't go negative; comparison, division and remainder treat them as unsigned, and printing shows the full unsigned range.
+
+| Type | Size | Range | Max constant |
+|---|---|---|---|
+| `un short` (`unshort`) | 16 bits | 0 … 65 535 | `USHORT_MAX` |
+| `un int` (`unint`) | 32 bits | 0 … 4 294 967 295 | `UINT_MAX` |
+| `un long` (`unlong`) | 64 bits | 0 … 18 446 744 073 709 551 615 | `ULONG_MAX` |
+
+```cpp
+un int u = 4_000_000_000;
+writeln u;             // 4000000000
+writeln u > 5;         // true
+writeln u / 2;         // 2000000000
+writeln u.to_long();   // 4000000000
+un long big = ULONG_MAX;
+writeln big;           // 18446744073709551615
+```
+
+Arithmetic between an unsigned type and a signed type widens to the larger type; assigning a negative number wraps around. `type(u)` reports `unint` / `unshort` / `unlong`. (`un char`, internal name `unchar`, also exists with `UCHAR_MAX` = 255, but has no methods.)
 
 ### Kinds of literals in code
 
@@ -293,7 +317,9 @@ For explicit conversions, every type has methods `to_int()`, `to_double()` and o
 | number with separators | `_` between digits | `1_000_000` |
 | floating-point number | digits with a dot | `3.14`, `0.5` |
 | number with an exponent | `e` or `E` | `1e6`, `2.5e-3` |
-| hexadecimal | `#` followed by digits/letters a-f | `#FF`, `#1a2b` |
+| hexadecimal | `0x` prefix (digits 0-9, a-f) | `0xFF`, `0x1a2b` |
+| binary | `0b` prefix | `0b1010` |
+| octal | `0o` prefix | `0o755` |
 | boolean | keywords | `true`, `false` |
 | character | in single quotes | `'a'`, `'\n'` |
 | string | in double quotes | `"Hello"` |
@@ -455,6 +481,7 @@ From strongest to weakest:
 | 5 | `==`, `!=` |
 | 6 | `&&` |
 | 7 | `\|\|` |
+| 8 | `?:` (conditional operator, lowest) |
 
 Not sure about the order? Add parentheses: `(a + b) * c`.
 
@@ -503,6 +530,19 @@ A few rules:
 - Conditions can be combined: `if x > 0 && x < 10`.
 - A number also works as a condition: `0` means "false", everything else is "true".
 - If a branch has a single statement, you can omit the braces.
+
+### Conditional operator
+
+A short ternary `condition ? if_true : if_false` picks one of two values. Only the chosen branch is evaluated. `condition ? a : b` has the lowest precedence, and `?:` chains to the right.
+
+```cpp
+int age = 20;
+writeln age >= 18 ? "adult" : "minor";     // adult
+
+string grade = score >= 90 ? "A"
+             : score >= 60 ? "B"
+             : "C";
+```
 
 ## Loops
 
@@ -1053,9 +1093,9 @@ delete c;
 | constructor | `Name(arguments) { ... }` | runs on creation |
 | destructor | `~Name() { ... }` | runs on `delete` |
 | static method | `static define name(...) { ... }` | called on the class itself |
-| visibility | `private:` / `public:` | who may use the fields and methods that follow |
+| visibility | `private:` / `protected:` / `public:` | who may use the fields and methods that follow |
 
-Visibility stays in effect until the next label. Everything before the first label is `private`. Private fields and methods can be accessed only from inside the class itself; from outside it's a compilation error.
+Visibility stays in effect until the next label. Everything before the first label is `private`. Private fields and methods can be accessed only from inside the class itself; from outside it's a compilation error. `protected` members are visible inside the class **and in classes derived from it** (not from outside).
 
 ### Creating and deleting objects
 
@@ -1177,7 +1217,53 @@ Methods, like functions, can be overloaded by argument types. The argument types
 If you call a method or access a field on a variable whose value is `null`, the program prints the message `Null reference: ...` and exits with code 1.
 
 > [!NOTE]
-> An object cannot be printed whole with `writeln`. Comparing variables to `null` with `==` isn't supported yet either.
+> A class object can be printed with `writeln` / `write` and interpolated into `$"..."` only if the class defines a public `define to_str() -> string`; otherwise `Cannot print an object of class 'X': add 'define to_str() -> string' to the class`. Comparing variables to `null` with `==` isn't supported yet either.
+
+### Structures (struct)
+
+`struct` declares a lightweight **value type**. It's like a class but simpler:
+
+```cpp
+struct Point
+{
+    int x;
+    int y;
+    int z = 0;          // fields may have initial values
+}
+
+Point p = Point(1, 2, 3);   // no 'new'
+Point q = Point(5, 6);      // omitted fields use initial/default values -> z = 0
+writeln p.x + p.y;          // 3
+p.x = 10;                   // fields are public by default
+Point r = p;                // a copy is made
+r.x = 99;                   // p.x is unchanged
+list<Point> pts = [Point(1, 1, 1)];
+```
+
+- members are `public` by default; `private:` / `public:` labels work, but `protected` is not allowed;
+- no inheritance, no constructors or destructors, **no methods**, no `null`, no `delete`;
+- construct with `Name(...)`, passing field values in declaration order; don't use `new` and don't `delete` (`Struct 'X' is a value: create it as Name(...), no 'new'` / `Struct is a value type, 'delete' is not needed`);
+- assignment copies; comparing structs with `==` / `<` isn't allowed (compare fields); a struct can't be printed whole; structs can't return from `spawn`; structs can be stored in `list` / `dict`.
+
+### Enumerations (enum)
+
+`enum` declares a named set of integer constants (32-bit `int`):
+
+```cpp
+enum Color { Red, Green = 5, Blue }   // values: Red=0, Green=5, Blue=6
+Color c = Color.Green;
+writeln c;                 // Green   (member name)
+writeln c.to_str();        // Green
+writeln type(c);           // Color
+writeln Color.Green == 5;  // true    (numeric value comparable)
+int n = cast<int>(c);      // 5
+Color c2 = cast<Color>(n); // back to enum
+```
+
+- members are `Name.Member`; values are consecutive integers, optionally set with `= N` (a negative `N` is allowed); at least one member; no duplicates; must fit in `int`;
+- an enum is its own type; converting to/from another type needs `cast<...>` (`Cannot convert 'X' to 'Y': use cast<Y>(...)`; `Cannot cast string to enum 'X'`);
+- printing an enum prints the member name (`<?>` if the value doesn't match any member); `writeln`, f-strings and `to_str()` work;
+- enums can be nested in namespaces; no methods on enums.
 
 ## Namespaces
 
@@ -1257,7 +1343,45 @@ writeln divide(10, 2);    // 5
 writeln divide(1, 0);     // the program stops with a message
 ```
 
-You can throw a string or any value that has a `to_str()` method (numbers, `date`, `time`...). Errors cannot be caught yet: there are no `try` / `catch` blocks in the language.
+You can throw a string or any non-null value that has a `to_str()` method (numbers, `date`, `time`...); the message printed when the program stops is produced by `to_str()`. `throw null;` and throwing a `void` value are errors (`Cannot throw null!`, `Cannot throw a void value!`). Without a `try`, an uncaught `throw` stops the program with exit code 1; inside a `try`, the thrown value can be **caught**.
+
+### try / catch / finally
+
+```cpp
+try
+{
+    // ...
+    throw "something went wrong";
+}
+catch (string e)      // typed catch: only a thrown string lands here
+{
+    writeln "string error: " + e;
+}
+catch (int e)         // a thrown int lands here
+{
+    writeln "int error: " + e.to_str();
+}
+catch (e)             // catch-all: 'e' is the message string
+{
+    writeln "other: " + e;
+}
+finally
+{
+    writeln "always runs";
+}
+```
+
+Rules:
+
+- `try { ... }` needs at least one `catch` or a `finally` (`'try' needs at least one 'catch' or a 'finally'!`);
+- `catch (T e)` catches only values thrown with type `T` (the thrown type must match; order matters); `catch (e)` is a catch-all and **must be last** (`catch-all 'catch (e)' must be the last catch!`); a value no `catch` matches is rethrown;
+- `finally { ... }` runs on normal completion, after a `catch`, on rethrow, and on `return` / `break` / `continue` leaving the block;
+- in `catch (T e)`, `e` is the thrown value of type `T`; in `catch (e)`, `e` is the message `string`;
+- the language's own runtime errors (`Index out of range`, `Division by zero`, `Null reference: ...`) are **not** catchable this way;
+- `throw` inside `catch` / `finally` replaces the propagated error.
+
+> [!NOTE]
+> `throw`, `try`, `catch`, and `finally` are keywords; `try` / `catch` / `finally` cannot be used as names.
 
 ## Libraries and modules
 
@@ -1288,6 +1412,9 @@ Available libraries:
 | `bits` | bitwise operations |
 | `strbuf` | string builder |
 | `thread` | threads and mutexes |
+| `convert` | numeric bases (`hex` / `oct` / `bin` / `radixnum`), parsing with fallback, Base64, Roman numerals, human-readable sizes |
+| `json` | JSON parse / build / query / serialize (`json` type) |
+| `path` | path manipulation, filesystem, `fileinfo`, `tempdir` |
 
 You can include several: `use io; use system;`.
 
@@ -1560,6 +1687,7 @@ The `console` library consists of **static** functions: they are called as `cons
 | `console.reset()` | — | resets the color |
 | `console.beep()` | — | sound signal |
 | `console.title(s)` | — | terminal window title |
+| `set_encoding(s)` | `bool` | set console encoding (e.g. `"UTF-8"`, `"CP1251"`); **not** under `console.` |
 
 Color constants: `color_grey`, `color_red`, `color_green`, `color_yellow`, `color_blue`, `color_purple`, `color_cyan`, `color_white` (numbers from 0 to 7).
 
@@ -1696,16 +1824,33 @@ t.join();            // wait for completion
 delete t;
 ```
 
+**Taking a thread's result.** A spawned function may return a value; `await` joins the thread and yields it. The type before `await` must match the function's result type.
+
+```cpp
+use thread;
+
+define compute(int n) -> int { int s = 0; for (int i = 1; i <= n; i++) s += i; return s; }
+
+thread t = spawn(compute, 100);
+int total = await t;     // waits, then total = 5050
+writeln total;
+delete t;
+```
+
+`await t;` (no target) just waits. `await` needs a `thread` (`await needs a thread, not 'X'!`) and a matching type context (`int x = await t;`); a runtime type mismatch reports `await: thread returns 'X', but 'Y' was expected`. `await` on a null thread is a `Null reference`. (`spawn`'s own call name can't be shadowed: `spawn` first argument must be a function name.)
+
 Rules of `spawn`:
 
 - the function must be declared **above** and match by argument types (ordinary conversions like `int` into `long` are allowed);
-- default values must be passed explicitly, the function's result is discarded;
-- `spawn` immediately returns a value of type `thread`, and the thread runs in parallel.
+- default values must be passed explicitly;
+- `spawn` immediately returns a value of type `thread`, and the thread runs in parallel;
+- the function's result is discarded if you don't ask for it; a function returning a `struct` can't be spawned (`spawn: a function that returns a struct is not supported yet`).
 
 | What | Result | What it does |
 |---|---|---|
 | `t.join()` | `bool` | waits for the thread to finish |
 | `t.is_running()` | `bool` | is the thread still running? |
+| `await t` | result | waits for `t` and takes its return value (`await t;` as a statement just waits) |
 | `thread_id()` | `long` | number of the current thread |
 | `mutex_new()` | `mutex` | creates a mutex |
 | `m.lock()`, `m.unlock()` | — | acquire / release |
@@ -1746,6 +1891,99 @@ define main() -> int
 > [!WARNING]
 > When `main` ends, all threads stop, so do your `join()` in advance. Output, lists, and dictionaries are not protected from simultaneous access: wrap their use in `lock()` / `unlock()`. `delete` on a running thread doesn't stop it, it merely releases it.
 
+### convert
+
+Number-base conversion, lenient parsing, encodings, and pretty formatting. `use convert;`.
+
+**Radix types.** `hex`, `oct`, `bin` are library classes inheriting from `radixnum`; values are unsigned 64-bit. Construct with `hex(s)` / `hex("0xFF")` / `hex(n)`, `oct(...)`, `bin(...)` (or `new hex(...)`); bad text yields a null/empty object. `class hex : radixnum`, etc. Free with `delete`. Also `class radixnum`. Construction `hex()`, `oct()`, `bin()`, `hex from string or number`.
+
+| Member | What it does |
+|---|---|
+| `h.to_str()` | digits in the type's base (lowercase); `to_dec()` decimal; `to_base(n)` any base 2-36 |
+| `h.format(width=0, prefix=false, upper=false)` | padded; `0x`/`0o`/`0b` prefix; uppercase digits |
+| `h.to_hex()`, `h.to_oct()`, `h.to_bin()` | a new object of the other type (shares value) |
+| `h.to_int()`, `h.to_long()`, `h.to_double()`, `h.to_bool()` | plain values |
+| `h.from_str(s)`, `from_hex`, `from_oct`, `from_bin`, `from_dec`, `from_base(s, b)` | set in place; `false` and keep old value on error |
+| `h.from_int(n)`, `h.from_long(n)` | set in place |
+| `h.base()`, `h.length()`, `h.bit_length()`, `h.popcount()`, `h.is_zero()`, `h.is_even()`, `h.is_odd()` | info |
+| `h.copy()`, `h.equals(other)`, `h.compare(other)` | per-class copy / compare |
+
+**Static `convert`.** `convert.to_hex`, `convert.to_oct`, `convert.to_bin`, `convert.to_int`, `convert.to_long`, `convert.to_double`, `convert.to_bool`, `convert.to_str`, `convert.is_int`, `convert.is_long`, `convert.is_double`, `convert.is_bool`, `convert.is_hex`, `convert.is_oct`, `convert.is_bin`, `convert.bytes_to_hex`, `convert.hex_to_bytes`, `convert.to_base64`, `convert.from_base64`, `convert.to_roman`, `convert.from_roman`, `convert.size_str`.
+
+```cpp
+use convert;
+
+hex h = hex("ff");                 // also hex("0xFF"), hex(255)
+writeln h.to_dec();                // 255
+writeln h.to_str();                // ff
+writeln convert.to_int("101", 2);  // 5     (string, base, fallback=0)
+writeln convert.to_int("zz", 10, -1); // -1  (fallback by name)
+writeln convert.is_int("42");      // true
+writeln convert.to_base64("hello");// aGVsbG8=
+writeln convert.to_roman(2026);    // MMXXVI
+writeln convert.size_str(1536);    // 1.50 KB
+delete h;
+```
+
+`convert.to_int(s, base=10, fallback=0)`, `to_long(..., fallback=0)`, `to_double(s, fallback=0.0)`, `to_bool(s, fallback=false)`, `to_str(n, base=10)`. `convert.to_hex(s, from=10)`.
+
+### json
+
+JSON values. `use json;`. `class json`, `new json()` ≡ `json_object()`. Freed with `delete`; children returned by `get` / `path` / `items` are **not** owned.
+
+**Create / parse:** `json_object()`, `json_array()`, `json_null()`, `json_bool(b)`, `json_int(n)`, `json_long(n)`, `json_double(x)`, `json_str(s)`, `json_parse(s)`, `json_load(path)`, `json_valid(s)`, `json_quote(s)`, `json_error()`.
+
+**Kind:** `j.is_valid()`, `j.type()` (`"null"`/`"bool"`/`"int"`/`"double"`/`"string"`/`"array"`/`"object"`), `j.is_null()`, `is_bool`, `is_int`, `is_double`, `is_number`, `is_string`, `is_array`, `is_object`.
+
+**Value** (wrong kind → fallback): `j.as_str(fallback="")`, `as_int(0)`, `as_long(0)`, `as_double(0.0)`, `as_bool(false)`. (Names are given without types here; defaults are real.)
+
+**Access:** `j.get(key)`, `j.get(index)`, `j.path("a.b[0]")`, `j.get_str(k, fallback="")`, `get_int`, `get_long`, `get_double`, `get_bool`, `j.has(k)`, `j.keys()` → `list<string>`, `j.items()` → `list<json>`, `j.key_at(i)`, `j.length()`, `j.empty()`.
+
+**Build:** `j.set(k, v)` (string/int/long/double/bool/json; copied), `j.set_null(k)`, `j.addend(v)`, `j.addend_null()`, `j.insert(i, other)`, `j.remove(k)`, `j.remove_at(i)`, `j.clear()`.
+
+**Output / copy:** `j.to_str()`, `j.pretty(indent=2)`, `j.save(path, indent=2)`, `j.copy()`, `j.equals(other)`.
+
+```cpp
+use json;
+
+json j = json_parse("{\"a\": 1, \"b\": [2, 3]}");
+writeln j.get("a").as_int();       // 1
+writeln j.get("b").get(1).as_int();// 3
+writeln j.to_str();                // {"a":1,"b":[2,3]}
+
+json o = json_object();
+o.set("x", 5);
+o.set("s", "hi");
+writeln o.pretty();
+delete j;
+delete o;
+```
+
+### path
+
+Path text manipulation (no disk access; results use `/`) and filesystem operations. `use path;`. `path_sep` is a read-only getter for the native separator (`"/"` or `"\"`).
+
+**Path text:** `path_join(a, b)`, `path_basename(p)`, `path_dirname(p)`, `path_stem(p)`, `path_extension(p)`, `path_with_extension(p, ext)`, `path_normalize(p)`, `path_is_absolute(p)`, `path_split(p)` → `list<string>`, `path_to_native(p)`, `path_relative(from, to)`, `path_expand_user(p)`, `glob_match(p, pattern)`.
+
+**Disk:** `path_exists(p)`, `is_file(p)`, `file_mtime(p)`, `abs_path(p)`, `list_dir(p)`, `walk_dir(p)`, `make_dirs(p)`, `remove_all(p)`, `copy_file(a, b)`, `temp_dir(prefix="fab_")`, `home_dir()`, `find_files(dir, pattern)`, `same_file(a, b)`, `copy_dir(a, b)`, `move_path(a, b)`, `dir_size(p)`, `touch(p)`.
+
+**`fileinfo`** (`class fileinfo`, `file_stat(p)`, always returns an object; `.exists()` false if missing): `exists()`, `size()`, `mtime()`, `mode()`, `is_dir()`, `is_file()`, `is_symlink()`. Free with `delete`.
+
+**`tempdir`** (`class tempdir`, `tempdir_new(prefix="fab_")`, deleted with the object unless `keep()` called): `path()`, `join(s)`, `keep()`, `remove()`. `temp_dir(prefix)` returns just a path `string`.
+
+```cpp
+use path;
+
+writeln path_join("a", "b");          // a/b
+writeln path_basename("/x/y/f.fab");  // f.fab
+writeln path_stem("f.fab");           // f
+writeln path_extension("f.fab");      // .fab
+writeln path_sep;                     // / or \ (native)
+fileinfo fi = file_stat("f.fab");
+if (fi.exists()) { writeln fi.size(); }
+delete fi;
+```
+
 ### Including your own file
 
 A large program can be spread across files. To pull in another `.fab` file, give the path in quotes:
@@ -1780,6 +2018,21 @@ writeln size_of(int);        // 4
 writeln size_of(long);       // 8
 writeln size_of(3.5);        // 8
 ```
+
+### cast
+
+`cast<type>(value)` explicitly converts a value to `type`. It works between numeric types, `bool`, strings, and enums, can downcast a class reference to a derived type, and can turn `null` into a null pointer.
+
+```cpp
+int n = cast<int>(3.99);        // 3 (fraction dropped)
+double d = cast<double>(5);     // 5
+string s = cast<string>(42);    // "42"
+int m = cast<int>("17");        // 17
+writeln cast<bool>(1);          // true
+int x = cast<int>(Color.Red);   // enum -> int   (needs the enum's type name in cast<...>)
+```
+
+Not allowed: `cast<void>`, `cast<auto>`, casting a `void` value, `cast<string>` to an enum (`Cannot cast string to enum 'X'!`), or `cast<null>` to a non-pointer (`Cannot cast null to non-pointer type 'X'!`); unknown conversions give `Cannot cast 'X' to 'Y'!`. `cast` has no runtime type check for class downcasts. Implicit conversions still apply where a `cast` isn't required; `cast` is just explicit.
 
 ### type
 
@@ -1909,6 +2162,7 @@ The compiler reports code errors in English: for each one it gives the file, lin
 | `Type 'X' has no method 'name' with these arguments` | the method exists but with other arguments | check the number and types of arguments |
 | `Class 'X' has no method 'name' with these arguments` | the class has no such method (or the arguments didn't match exactly) | check the name and types |
 | `Method 'name' is private!` / `Field 'x' of class 'X' is private!` | accessing a private member from outside the class | add `public:` or access it from inside |
+| `Method 'name' is protected!` / `Field 'x' of class 'X' is protected!` | accessing a `protected` member from outside the class and its subclasses | access it from inside the class or a derived class, or make it `public:` |
 | `Class 'X' has no field 'name'!` | no such field | check the field name |
 | `Unknown parent class 'X'!` | inheriting from a nonexistent class | check the name |
 | `Class 'X' has no constructor!` | passing arguments to `new` on a class without a constructor | add a constructor or drop the arguments |
@@ -1917,7 +2171,8 @@ The compiler reports code errors in English: for each one it gives the file, lin
 | `'super' in a class without parent!` | `super(...)` in a class without a parent | remove the call |
 | `Override of 'm' changes return type!` | the overridden method has a different return type | return the same type |
 | `Destructor name must match class name!` | the name after `~` didn't match the class | write `~ClassName()` |
-| `Cannot print an object of class 'X'` | an attempt to print an object | print its fields |
+| `Cannot print an object of class 'X': add 'define to_str() -> string' to the class` | an attempt to print an object whose class has no `to_str()` | print its fields or add `define to_str() -> string` |
+| `Cannot print list<X>` / `Cannot print dict<K,X>` | printing a container whose elements can't be printed | print the elements in a `for ... in` loop |
 | `Cannot delete a value of type 'X'!` | `delete` on a value of a regular type | `delete` works with objects, lists, dictionaries, and library types |
 | `'static' at top level must be followed by a variable declaration!` | `static` before something other than a variable | `static` may only precede a global variable declaration |
 | `Library '...' not found!` | no library file | check the name in `use` and the `lib` folder next to the compiler |
@@ -1936,6 +2191,11 @@ The compiler reports code errors in English: for each one it gives the file, lin
 | `foreach works only with list, dict and string, not 'X'!` | `for ... in` over an unsuitable value | only lists, dictionaries, and strings can be walked |
 | `foreach: cannot convert element type 'A' to 'B'!` | the loop variable's type doesn't fit the elements | use `auto` or a suitable type |
 | `Cannot throw null!` | `throw null;` | throw a string or a value |
+| `Cannot throw a void value!` | `throw` a `void` expression | throw a real value |
+| `'try' needs at least one 'catch' or a 'finally'!` | `try` with no `catch`/`finally` | add at least one |
+| `catch-all 'catch (e)' must be the last catch!` | `catch (e)` before other `catch`es | put `catch (e)` last |
+| `Cannot convert 'X' to 'Y': use cast<Y>(...)` | implicit conversion not allowed (e.g. enum) | use `cast<Y>(...)` |
+| `Cannot convert 'X' to 'Y': 'Y' is derived from 'X' (implicit downcast is not allowed)` | implicit downcast | `cast<Y>(...)` |
 | `Increment/Decrement requires a variable, list element or field!` | `++` on something that can't be changed | apply it to a variable, a list element, or a field |
 | `spawn: function 'f' with these arguments not found ...` | `spawn` found no matching function | declare the function above and check the types |
 | `Incorrect notation of a real number!` | two dots in a number, for example `1.2.3` | fix the number |
@@ -1946,10 +2206,9 @@ While the program runs, the errors `Index out of range`, `Division by zero`, and
 
 ## Not yet supported
 
-Version 0.4 is not the end of the road. Not yet supported:
+Version 0.5 is not the end of the road. Not yet supported:
 
 - the exponentiation operator `^` and bitwise operators (use `pow` from `math` and the `bits` library);
-- error handling with `try` / `catch` (there is only `throw`, which stops the program);
 - comparison with `null` (`x == null`);
 - concatenating a string with a number or character via `+` (use `$"..."` or `to_str()`);
 - nested lists and dictionaries (`list<list<int>>`);
@@ -1966,12 +2225,13 @@ Version 0.4 is not the end of the road. Not yet supported:
 - Floating-point numbers inside lists and dictionaries are printed with six digits after the decimal point.
 - Output from several threads at once may get interleaved: protect it with a mutex.
 - `bit_mask(n)` always returns a `long`.
-- In quoted strings, a backslash before an ordinary character stays as is, while the combination `\\` gives two backslashes.
+- In quoted strings, a backslash before an ordinary character stays as is (e.g. `\q` prints `\q`); the `\\` escape produces a single backslash.
 
 ## Version history
 
 | Version | What's new |
 |---|---|
+| 0.5 | **language**: `try` / `catch` / `finally` with typed `catch (T e)` and catch-all `catch (e)` (runtime errors still can't be caught); `struct` value types; `enum`; `protected:` visibility; explicit `cast<type>(x)`; `await` for `thread` results; unsigned integer types `un int` / `un short` / `un long` (`unint` / `unshort` / `unlong`; `un char` partial; `UINT_MAX` / `USHORT_MAX` / `ULONG_MAX`); conditional operator `a ? b : c`; objects printable via `to_str() -> string`; `0x` / `0b` / `0o` number prefixes; `\\` escape. **libraries**: `convert` (number bases, parsing, Base64, Roman numerals, sizes; `hex` / `oct` / `bin` / `radixnum`), `json`, `path` (paths, filesystem, `fileinfo`, `tempdir`); `console.set_encoding`. |
 | 0.4 | **language**: `++` and `--` operators (for variables, list elements, and fields); template strings `$"...{x}..."`; string comparison via `==`, `!=`, `<`, `>`, `<=`, `>=`; the `for (x in ...)` loop over lists, dictionaries, and strings; namespaces `namespace`, `use namespace`, and `::`; the `throw` statement; named arguments `f(b = 2)`; default values for methods and constructors; initial class field values; assigning a field by its bare name inside a method; reading and writing `d[key]` in dictionaries with any keys; `writeln;` without a value; concatenation of adjacent string literals; the escape sequences `\0` and `\a`. **Reliability**: bounds checking for `a[i]`, division-by-zero checking, null-reference checking, compiler warnings; error messages with the file, line, and underlined code, several errors per run. **Libraries**: `bits` (bitwise operations), `strbuf` (string builder), `thread` (threads via `spawn` and mutexes). **Speed**: faster output via `write` / `writeln` and faster string handling |
 | 0.3 | **classes**: fields, methods, constructors and destructors, `public` / `private`, inheritance and virtual methods, `super`, static methods, `new` and `delete`; global variables and `static` for file-level variables; `auto`; the `long double` type; number suffixes (`7s`, `10L`, `1.5f`, `2d`, `1.5L`), the `_` separator and the `1e6` exponent in numbers; default values for function arguments; writing `a[i] = x` and reading `d[key]` for numeric keys; an empty list `[]` and typeless lists; `bool` printed as `true` / `false`; new libraries `random`, `io` (the `file` type), `system`, `date` (the `date` and `time` types), and `console`; `size_of`, `type`, and `asm`; compiler options `-o`, `-O0`-`-O3`, `-Os`, `-Oz`, `-c`, `-S`, `--emit-llvm`, `--check`, `-r`, `--keep-obj`, `--cpu`, `-V`; `use "file.fab"` searches next to the program first |
 | 0.2 | the `char`, `list<T>`, and `dict<K,V>` types with `[...]` and `{...}` literals; methods on all types; indexing lists and strings `a[i]`; `input_in` input for all simple types and strings; the `math` library extended (constants, trigonometry, logarithms, `min`/`max`/`clamp`, `gcd`/`lcm`, value checks, and more); limit constants `INT_MAX` and others |
