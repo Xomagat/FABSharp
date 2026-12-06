@@ -74,6 +74,11 @@ std::vector<std::unique_ptr<Statement>> Parser::parse()
             while (j < size && tokens[j].get_type() == token_type::WORDS)
             {
                 names.push_back(tokens[j].get_text()); ++cnt;
+
+                std::string path;
+                for (auto& n : names) path += (path.empty() ? "" : "::") + n;
+                namespace_names.insert(path);
+
                 if (j + 1 < size && tokens[j + 1].get_type() == token_type::SCOPE) j += 2;
                 else { ++j; break; }
             }
@@ -1370,6 +1375,8 @@ std::unique_ptr<Expression> Parser::fstring(const std::string& raw)
             auto toks = Lexer(code).tokenize();
             Parser sub(toks, base_dir, exe_dir);
             sub.file_id = file_id;
+            sub.ns_stack = ns_stack;
+            sub.usings   = usings;
             auto e = sub.expression();
             if (sub.pos < sub.size)
                 throw std::runtime_error("Unexpected token in f-string expression: " + code);
@@ -1674,8 +1681,17 @@ std::string Parser::resolve(const std::unordered_set<std::string>& known, const 
         q += n;
         if (known.contains(q)) return q;
     }
+    std::string found;
     for (auto& u : usings)
-        if (known.contains(u + "::" + n)) return u + "::" + n;
+    {
+        std::string q = u + "::" + n;
+        if (!known.contains(q)) continue;
+        if (!found.empty() && found != q)
+            throw std::runtime_error("Ambiguous name '" + n + "': found in '" + found
+                                     + "' and '" + q + "' (write the full name)");
+        found = q;
+    }
+    if (!found.empty()) return found;
     return known.contains(n) ? n : "";
 }
 

@@ -833,8 +833,10 @@ private:
 
         auto& b = ctx.builder;
         if (type == "void") throw std::runtime_error("Cannot declare a variable of type 'void'!");
-        if (find_global(ctx, name))
-            throw std::runtime_error("Global '" + name + "' is already defined!");
+        std::string other = is_static ? qn : ctx.current_file + "::" + qn;
+        if (ctx.globals.contains(other))
+            throw std::runtime_error("Global '" + qn + "' is already defined (as "
+                                     + std::string(is_static ? "non-static" : "static") + ")!");
 
         llvm::BasicBlock* saved = b.GetInsertBlock();
         if (!saved) b.SetInsertPoint(ctx.init_tail);
@@ -945,7 +947,7 @@ public:
                     llvm::Value* val = expression->is_null_literal()
                         ? llvm::Constant::getNullValue(g->gv->getValueType())
                         : expression->codegen_expected(context, g->type);
-                    if (!expression->is_null_literal()) check_class_assign(context, val, ft);
+                    if (!expression->is_null_literal()) check_class_assign(context, val, g->type);
                     raii_release_expr(context, *expression);
                     context.builder.CreateStore(coerceToType(val, g->gv->getValueType(), context.builder), g->gv);
                     return;
