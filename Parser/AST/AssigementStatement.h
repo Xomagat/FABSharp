@@ -93,10 +93,53 @@ inline bool is_container(const std::string& t)
 
 inline bool is_class(const std::string& t) { return class_names.contains(t); }
 
+inline bool is_rc_type(const std::string& t) { return is_class(t) && !is_struct(t); }
+
+inline void emit_rc_call(CodegenContext& ctx, const char* fn, llvm::Value* v)
+{
+    if (llvm::isa<llvm::ConstantPointerNull>(v)) return;
+    auto& b = ctx.builder;
+    auto callee = ctx.module.getOrInsertFunction(fn,
+        llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false));
+    if (auto* f = llvm::dyn_cast<llvm::Function>(callee.getCallee())) f->setDoesNotThrow();
+    b.CreateCall(callee, {v});
+}
+inline void emit_retain(CodegenContext& ctx, llvm::Value* v)  { emit_rc_call(ctx, "fab_retain",  v); }
+inline void emit_release(CodegenContext& ctx, llvm::Value* v) { emit_rc_call(ctx, "fab_release", v); }
+
+inline bool claim_fresh(CodegenContext& ctx, llvm::Value* v)
+{
+    if (!ctx.owned_values.contains(v)) return false;
+    if (auto it = ctx.temp_flags.find(v); it != ctx.temp_flags.end())
+    {
+        bool vol = ctx.volatile_locals || !ctx.try_collectors.empty();
+        ctx.builder.CreateStore(ctx.builder.getFalse(), it->second)->setVolatile(vol);
+    }
+    return true;
+}
+
+inline void emit_store_ref(CodegenContext& ctx, llvm::Value* slot, llvm::Value* v)
+{
+    auto& b = ctx.builder;
+    if (!claim_fresh(ctx, v)) emit_retain(ctx, v);
+    llvm::Value* old = b.CreateLoad(b.getPtrTy(), slot);
+    b.CreateStore(v, slot);
+    emit_release(ctx, old);
+}
+
+inline void emit_drop_fresh(CodegenContext& ctx, llvm::Value* v)
+{ if (claim_fresh(ctx, v)) emit_release(ctx, v); }
+
 inline std::string list_sym(const std::string& elem)
 {
+    if (is_rc_type(elem)) return "obj";
     if (is_class(elem) || is_container(elem) || is_lib_type(elem)) return "ptr";
     return elem;
+}
+inline std::string dict_sym(const std::string& v)
+{
+    if (is_class(v) || is_container(v) || is_lib_type(v)) return "ptr";
+    return v;
 }
 
 inline void check_elem(const std::string& what, const std::string& t, bool key)
@@ -147,7 +190,7 @@ inline llvm::Value* emit_container_new(CodegenContext& ctx, const std::string& t
     check_elem("dict key", k, true); check_elem("dict value", v, false);
     auto& b = ctx.builder;
     auto fn = ctx.module.getOrInsertFunction(
-    "fab_dict_new_" + k + "_" + list_sym(v),
+    "fab_dict_new_" + k + "_" + dict_sym(v),
         llvm::FunctionType::get(b.getPtrTy(), {}, false));
     llvm::Value* r = b.CreateCall(fn);
     ctx.value_types[r] = t;
@@ -171,7 +214,7 @@ inline bool emit_container_print(CodegenContext& ctx, llvm::Value* val, const st
         auto [k, v] = dict_kv(t);
         if (is_struct(v))
             throw std::runtime_error("Cannot print " + t + ": print the fields in a foreach loop");
-        sym = "fab_dict_print_" + k + "_" + list_sym(v);
+        sym = "fab_dict_print_" + k + "_" + dict_sym(v);
     }
     else return false;
 
@@ -269,6 +312,7 @@ inline llvm::Value* emit_virtual_call(CodegenContext& ctx, llvm::Value* self, co
                             b.CreateConstGEP1_32(b.getPtrTy(), vptr, mi.slot));
     llvm::Value* r = b.CreateCall(mi.fn->getFunctionType(), fp, cargs);
     if (mi.ret != "void") ctx.value_types[r] = mi.ret;
+    if (is_rc_type(ctx.func_ret[name])) ctx.owned_values.insert(r);
     return r;
 }
 
@@ -344,12 +388,12 @@ inline void emit_free_container(CodegenContext& ctx, llvm::Value* v, const std::
     auto& b = ctx.builder;
     std::string sym;
     if (t.starts_with("list<"))
-        sym = "fab_list_free_" + list_sym(list_elem(t));
+        sym = "fab_list_free_" + dict_sym(list_elem(t));
     else
     {
         auto [k, val] = dict_kv(t);
         sym = is_struct(val) ? "fab_sdict_free_" + k
-                             : "fab_dict_free_" + k + "_" + list_sym(val);
+                             : "fab_dict_free_" + k + "_" + dict_sym(val);
     }
     auto fn = ctx.module.getOrInsertFunction(sym,
         llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false));
@@ -430,33 +474,19 @@ inline llvm::Value* emit_object_alloc(CodegenContext& ctx, const std::string& cl
     auto* nullp = llvm::ConstantPointerNull::get(b.getPtrTy());
     auto* size = b.CreatePtrToInt(b.CreateGEP(cl.st, nullp, {b.getInt32(1)}), b.getInt64Ty());
 
-    auto callocFn = ctx.module.getOrInsertFunction("calloc",
-        llvm::FunctionType::get(b.getPtrTy(), {b.getInt64Ty(), b.getInt64Ty()}, false));
-    llvm::Value* obj = b.CreateCall(callocFn, {b.getInt64(1), size});
+    auto allocFn = ctx.module.getOrInsertFunction("fab_obj_alloc",
+        llvm::FunctionType::get(b.getPtrTy(), {b.getInt64Ty()}, false));
+    llvm::Value* obj = b.CreateCall(allocFn, {size});
     ctx.value_types[obj] = cls;
     ctx.owned_values.insert(obj);
     b.CreateStore(cl.vtable, b.CreateStructGEP(cl.st, obj, 0));
+    b.CreateStore(b.getInt64(1), b.CreateStructGEP(cl.st, obj, 1));
 
     if (cl.needs_init) b.CreateCall(cl.init, {obj});
     return obj;
 }
 
-inline void emit_default_ctor(CodegenContext& ctx, const std::string& cls, llvm::Value* obj)
-{
-    auto& ci = get_class(ctx, cls);
-    if (!ci.ctor) return;
-
-    std::vector<llvm::Value*> vals{obj};
-    for (size_t p = 0; p < ci.ctor_args.size(); ++p)
-    {
-        if (p >= ci.ctor_defaults.size() || !ci.ctor_defaults[p])
-            throw std::runtime_error("Class '" + cls + "' has no default constructor: write new "
-                                     + cls + "(...)");
-        llvm::Value* d = ci.ctor_defaults[p]->codegen_expected(ctx, ci.ctor_args[p]);
-        vals.push_back(coerceToType(d, type_to_llvm(ci.ctor_args[p], ctx.builder), ctx.builder));
-    }
-    ctx.builder.CreateCall(ci.ctor, vals);
-}
+inline void emit_default_ctor(CodegenContext& ctx, const std::string& cls, llvm::Value* obj);
 
 inline llvm::Value* emit_stdlib_const(CodegenContext& ctx, const StdlibVarInfo& v)
 {
@@ -612,22 +642,7 @@ inline void emit_destroy_value(CodegenContext& ctx, llvm::Value* v, const std::s
     else if (is_lib_type(type))
         emit_free_lib(ctx, v, type);
     else if (is_class(type) && !is_struct(type))
-    {
-        llvm::Function* fn = b.GetInsertBlock()->getParent();
-        auto* body = llvm::BasicBlock::Create(ctx.context, "raii.body", fn);
-        auto* done = llvm::BasicBlock::Create(ctx.context, "raii.done", fn);
-        b.CreateCondBr(b.CreateIsNull(v), done, body);
-
-        b.SetInsertPoint(body);
-        llvm::Value* vptr = b.CreateLoad(b.getPtrTy(), v);
-        llvm::Value* dfn  = b.CreateLoad(b.getPtrTy(), vptr);
-        auto* fty = llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false);
-        b.CreateCall(fty, dfn, {v});
-        b.CreateCall(ctx.module.getOrInsertFunction("free", fty), {v});
-        b.CreateBr(done);
-
-        b.SetInsertPoint(done);
-    }
+        emit_release(ctx, v);
 }
 
 inline llvm::AllocaInst* raii_entry_init(CodegenContext& ctx, llvm::Type* ty,
@@ -655,7 +670,7 @@ inline void emit_raii_cleanup_var(CodegenContext& ctx, const ScopeVar& sv, llvm:
     val->setVolatile(vol);
 
     llvm::Value* cond = b.CreateAnd(is_own, b.CreateIsNotNull(val));
-    if (keep && keep->getType()->isPointerTy())
+    if (keep && keep->getType()->isPointerTy() && !is_rc_type(sv.type))
         cond = b.CreateAnd(cond, b.CreateICmpNE(val, keep));
 
     llvm::Function* fn = b.GetInsertBlock()->getParent();
@@ -673,10 +688,23 @@ inline void emit_raii_cleanup_var(CodegenContext& ctx, const ScopeVar& sv, llvm:
     b.SetInsertPoint(nextBB);
 }
 
+inline void release_temps(CodegenContext& ctx, size_t mark)
+{
+    if (!ctx.builder.GetInsertBlock()) { ctx.temps.resize(mark); return; }
+    while (ctx.temps.size() > mark)
+    {
+        ScopeVar sv = ctx.temps.back();
+        ctx.temps.pop_back();
+        emit_raii_cleanup_var(ctx, sv);
+    }
+}
+
 inline void raii_push_scope(CodegenContext& ctx)
 {
     ctx.scopes.emplace_back();
 }
+
+inline void adopt_fresh(CodegenContext& ctx, llvm::Value* v, const std::string& type);
 
 inline void raii_register(CodegenContext& ctx, llvm::AllocaInst* slot,
                           llvm::AllocaInst* owned, const std::string& type)
@@ -684,6 +712,21 @@ inline void raii_register(CodegenContext& ctx, llvm::AllocaInst* slot,
     ScopeVar sv{slot, owned, type};
     if (!ctx.scopes.empty()) ctx.scopes.back().push_back(sv);
     for (auto* col : ctx.try_collectors) col->push_back(sv);
+}
+
+inline void adopt_fresh(CodegenContext& ctx, llvm::Value* v, const std::string& type)
+{
+    ctx.owned_values.insert(v);
+    if (!is_rc_type(type)) return;
+    auto& b = ctx.builder;
+    bool vol = ctx.volatile_locals || !ctx.try_collectors.empty();
+    auto* slot = raii_entry_init(ctx, b.getPtrTy(), "tmp", llvm::ConstantPointerNull::get(b.getPtrTy()));
+    auto* own  = raii_entry_init(ctx, b.getInt1Ty(), "tmp.own", b.getFalse());
+    b.CreateStore(v, slot)->setVolatile(vol);
+    b.CreateStore(b.getTrue(), own)->setVolatile(vol);
+    raii_register(ctx, slot, own, type);
+    ctx.temps.push_back({slot, own, type});
+    ctx.temp_flags[v] = own;
 }
 
 inline void raii_cleanup_list(CodegenContext& ctx, const std::vector<ScopeVar>& vars,
@@ -720,7 +763,10 @@ inline void raii_release_var(CodegenContext& ctx, const std::string& name)
 inline void raii_release_expr(CodegenContext& ctx, const Expression& e)
 {
     std::string n = e.var_name();
-    if (!n.empty()) raii_release_var(ctx, n);
+    if (n.empty()) return;
+    auto t = ctx.var_types.find(n);
+    if (t != ctx.var_types.end() && is_rc_type(t->second)) return;
+    raii_release_var(ctx, n);
 }
 
 inline std::vector<std::string> ns_candidates(CodegenContext& ctx, const std::string& name)
@@ -787,8 +833,10 @@ private:
 
         auto& b = ctx.builder;
         if (type == "void") throw std::runtime_error("Cannot declare a variable of type 'void'!");
-        if (find_global(ctx, name))
-            throw std::runtime_error("Global '" + name + "' is already defined!");
+        std::string other = is_static ? qn : ctx.current_file + "::" + qn;
+        if (ctx.globals.contains(other))
+            throw std::runtime_error("Global '" + qn + "' is already defined (as "
+                                     + std::string(is_static ? "non-static" : "static") + ")!");
 
         llvm::BasicBlock* saved = b.GetInsertBlock();
         if (!saved) b.SetInsertPoint(ctx.init_tail);
@@ -850,8 +898,9 @@ public:
             {
                 alloc = raii_entry_init(context, b.getPtrTy(), name, llvm::ConstantPointerNull::get(b.getPtrTy()));
                 auto* own = raii_entry_init(context, b.getInt1Ty(), name + ".own", b.getFalse());
+                if (is_rc_type(real) && !claim_fresh(context, val)) emit_retain(context, val);
                 b.CreateStore(val, alloc)->setVolatile(vol);
-                b.CreateStore(b.getInt1(context.owned_values.contains(val)), own)->setVolatile(vol);
+                b.CreateStore(b.getInt1(is_rc_type(real) || context.owned_values.contains(val)), own)->setVolatile(vol);
                 context.var_owned[name] = own;
                 raii_register(context, alloc, own, real);
             }
@@ -885,6 +934,11 @@ public:
                                             : llvm::Constant::getNullValue(lt))
                         : expression->codegen_expected(context, ft);
                     if (!expression->is_null_literal()) check_class_assign(context, val, ft);
+                    if (is_rc_type(ft))
+                    {
+                        emit_store_ref(context, p, coerceToType(val, lt, context.builder));
+                        return;
+                    }
                     raii_release_expr(context, *expression);
                     context.builder.CreateStore(coerceToType(val, lt, context.builder), p);
                     return;
@@ -930,6 +984,17 @@ public:
             auto oit = context.var_owned.find(name);
             if (oit != context.var_owned.end())
             {
+                if (is_rc_type(vt))
+                {
+                    auto& b = context.builder;
+                    if (expression->var_name() == name) return;
+                    if (!claim_fresh(context, val)) emit_retain(context, val);
+                    emit_raii_cleanup_var(context, {it->second, oit->second, vt});
+                    b.CreateStore(val, it->second)->setVolatile(vol);
+                    b.CreateStore(b.getTrue(), oit->second)->setVolatile(vol);
+                    return;
+                }
+
                 auto& b = context.builder;
                 std::string src_name = expression->var_name();
                 if (src_name == name) return;
@@ -1012,8 +1077,10 @@ public:
             }
 
             val = coerceToType(val, llvmType, b);
+            if (is_rc_type(type) && !claim_fresh(context, val)) emit_retain(context, val);
             b.CreateStore(val, alloc)->setVolatile(raii ? vol : context.volatile_locals);
-            if (own) b.CreateStore(b.getInt1(context.owned_values.contains(val)), own)->setVolatile(vol);
+            if (own) b.CreateStore(b.getInt1(is_rc_type(type) || context.owned_values.contains(val)), own)
+                         ->setVolatile(vol);
         }
 
         if (is_const)

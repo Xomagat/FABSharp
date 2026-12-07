@@ -109,7 +109,7 @@ private:
             std::unordered_map<std::string, std::string> subst;
             std::string suffix;
             if (is_list) { subst = {{"T", list_elem(recv_type)}}; suffix = "_" + list_sym(list_elem(recv_type)); }
-            else { auto [k, v] = dict_kv(recv_type); subst = {{"K", k}, {"V", v}}; suffix = "_" + k + "_" + list_sym(v); }
+            else { auto [k, v] = dict_kv(recv_type); subst = {{"K", k}, {"V", v}}; suffix = "_" + k + "_" + dict_sym(v); }
 
             auto fix = [&](std::string& t) {
                 if (t == "list<T>" || t == "dict<K,V>") t = recv_type;
@@ -226,7 +226,7 @@ public:
             std::unordered_map<std::string, std::string> subst;
             std::string suffix;
             if (is_list) { subst = {{"T", list_elem(recv_type)}}; suffix = "_" + list_sym(list_elem(recv_type)); }
-            else { auto [k, v] = dict_kv(recv_type); subst = {{"K", k}, {"V", v}}; suffix = "_" + k + "_" + list_sym(v); }
+            else { auto [k, v] = dict_kv(recv_type); subst = {{"K", k}, {"V", v}}; suffix = "_" + k + "_" + dict_sym(v); }
 
             auto fix = [&](std::string& t) {
                 if (t == "list<T>" || t == "dict<K,V>") t = recv_type;
@@ -240,11 +240,12 @@ public:
 
             emit_null_check(ctx, self, "Null reference: method '" + name + "'");
 
-            if ((is_list && (name == "addend" || name == "add" || name == "insert" || name == "set"))
-                || (!is_list && name == "set"))
-                for (auto& a : args) raii_release_expr(ctx, *a);
-
-            return FunctionalExpression::emit_stdlib_call(ctx, info, vals);
+            llvm::Value* r = FunctionalExpression::emit_stdlib_call(ctx, info, vals);
+            if (is_list && is_rc_type(list_elem(recv_type))
+                && (name == "addend" || name == "add" || name == "insert" || name == "set"))
+                for (size_t i = 1; i < vals.size(); ++i)
+                    if (is_rc_type(type_of(ctx, vals[i]))) emit_drop_fresh(ctx, vals[i]);
+            return r;
         }
 
         if (!it)

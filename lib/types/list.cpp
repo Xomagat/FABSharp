@@ -584,6 +584,95 @@ FAB_LIST(string, const char*)
 FAB_LIST(bool,   unsigned char)
 FAB_LIST(ptr, void*)
 
+extern "C" void fab_retain(void*);
+extern "C" void fab_release(void*);
+#define OBJL(l) ((FabList<void*>*)(l))
+
+extern "C" void* fab_list_new_obj()                    { return list_new<void*>(); }
+extern "C" void  fab_list_addend_obj(void* l, void* v) { fab_retain(v); list_addend<void*>(OBJL(l), v); }
+extern "C" void  fab_list_add_obj(void* l, void* v)    { fab_retain(v); list_add<void*>(OBJL(l), v); }
+
+extern "C" void fab_list_insert_obj(void* l, int i, void* v)
+{
+    if (i < 0 || i > OBJL(l)->len) return;
+    fab_retain(v);
+    list_insert<void*>(OBJL(l), i, v);
+}
+extern "C" void fab_list_set_obj(void* l, int i, void* v)
+{
+    auto* x = OBJL(l);
+    if (i < 0 || i >= x->len) return;
+    fab_retain(v);
+    void* old = x->data[i];
+    x->data[i] = v;
+    fab_release(old);
+}
+extern "C" void fab_list_remove_at_obj(void* l, int i)
+{
+    auto* x = OBJL(l);
+    if (i < 0 || i >= x->len) return;
+    void* old = x->data[i];
+    list_remove_at<void*>(x, i);
+    fab_release(old);
+}
+extern "C" bool fab_list_remove_obj(void* l, void* v)
+{
+    int i = list_index_of<void*>(OBJL(l), v);
+    if (i < 0) return false;
+    fab_list_remove_at_obj(l, i);
+    return true;
+}
+extern "C" void* fab_list_pop_obj(void* l)       { return list_pop<void*>(OBJL(l)); }
+extern "C" void* fab_list_pop_first_obj(void* l) { return list_pop_first<void*>(OBJL(l)); }
+
+extern "C" void fab_list_clear_obj(void* l)
+{
+    auto* x = OBJL(l);
+    for (int i = 0; i < x->len; ++i) fab_release(x->data[i]);
+    x->len = 0;
+}
+extern "C" void fab_list_free_obj(void* l)
+{
+    auto* x = OBJL(l);
+    if (!x) return;
+    for (int i = 0; i < x->len; ++i) fab_release(x->data[i]);
+    free(x->data);
+    free(x);
+}
+extern "C" void fab_list_extend_obj(void* l, void* o)
+{
+    auto* s = OBJL(o);
+    for (int i = 0; i < s->len; ++i) fab_retain(s->data[i]);
+    list_extend<void*>(OBJL(l), s);
+}
+extern "C" void* fab_list_copy_obj(void* l)
+{
+    auto* x = OBJL(l);
+    for (int i = 0; i < x->len; ++i) fab_retain(x->data[i]);
+    return list_copy<void*>(x);
+}
+extern "C" void* fab_list_slice_obj(void* l, int s, int n)
+{
+    void* r = list_slice<void*>(OBJL(l), s, n);
+    auto* y = OBJL(r);
+    for (int i = 0; i < y->len; ++i) fab_retain(y->data[i]);
+    return r;
+}
+
+extern "C" int   fab_list_length_obj(void* l)            { return fab_list_length_ptr(l); }
+extern "C" int   fab_list_capacity_obj(void* l)          { return fab_list_capacity_ptr(l); }
+extern "C" bool  fab_list_empty_obj(void* l)             { return fab_list_empty_ptr(l); }
+extern "C" void  fab_list_print_obj(void* l)             { fab_list_print_ptr(l); }
+extern "C" void  fab_list_reserve_obj(void* l, int n)    { fab_list_reserve_ptr(l, n); }
+extern "C" void* fab_list_get_obj(void* l, int i)        { return fab_list_get_ptr(l, i); }
+extern "C" void* fab_list_first_obj(void* l)             { return fab_list_first_ptr(l); }
+extern "C" void* fab_list_last_obj(void* l)              { return fab_list_last_ptr(l); }
+extern "C" bool  fab_list_contains_obj(void* l, void* v) { return fab_list_contains_ptr(l, v); }
+extern "C" int   fab_list_index_of_obj(void* l, void* v) { return fab_list_index_of_ptr(l, v); }
+extern "C" int   fab_list_count_obj(void* l, void* v)    { return fab_list_count_ptr(l, v); }
+extern "C" void  fab_list_reverse_obj(void* l)           { fab_list_reverse_ptr(l); }
+extern "C" void  fab_list_swap_obj(void* l, int i, int j){ fab_list_swap_ptr(l, i, j); }
+
 FAB_LIST_SUM(int,    int)
 FAB_LIST_SUM(long,   long long)
 FAB_LIST_SUM(short,  short)

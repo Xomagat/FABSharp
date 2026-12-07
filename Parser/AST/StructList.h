@@ -202,6 +202,6 @@ inline void emit_dict_set(CodegenContext& ctx, const std::string& dict_type,
     auto [kt, vt] = dict_kv(dict_type);
     if (is_struct(vt)) { emit_struct_dict_method(ctx, d, dict_type, "set", {k, v}); return; }
 
-    StdlibFunctionInfo info{"fab_dict_set_" + kt + "_" + list_sym(vt), "void", {dict_type, kt, vt}};
+    StdlibFunctionInfo info{"fab_dict_set_" + kt + "_" + dict_sym(vt), "void", {dict_type, kt, vt}};
     FunctionalExpression::emit_stdlib_call(ctx, info, {d, k, v});
 }

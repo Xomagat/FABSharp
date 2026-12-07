@@ -21,6 +21,56 @@ struct MethodDecl
     bool is_protected = false;
 };
 
+inline llvm::Value* emit_ctor_call(CodegenContext& ctx, const std::string& cls, llvm::Value* obj,
+                                   const std::vector<std::unique_ptr<Expression>>& args,
+                                   const std::vector<std::string>& names)
+{
+    auto& ci = get_class(ctx, cls);
+
+    std::vector<NamedCand> cands;
+    for (auto& c : ci.ctors)
+    {
+        NamedCand nc;
+        nc.types = c.args;
+        nc.names = c.names;  nc.names.resize(c.args.size());
+        for (size_t p = 0; p < c.args.size(); ++p)
+            nc.has_default.push_back(p < c.defaults.size() && c.defaults[p]);
+
+        const CtorInfo* cp = &c;
+        nc.make_default = [cp](CodegenContext& cx, size_t p) {
+            return cp->defaults[p]->codegen_expected(cx, cp->args[p]);
+        };
+        nc.emit = [cp, obj](CodegenContext& cx, std::vector<llvm::Value*>& v) -> llvm::Value* {
+            std::vector<llvm::Value*> all{obj};
+            all.insert(all.end(), v.begin(), v.end());
+            cx.builder.CreateCall(cp->fn, all);
+            return obj;
+        };
+        cands.push_back(std::move(nc));
+    }
+    return emit_named_call(ctx, args, names, cands, "new " + cls);
+}
+
+inline void emit_default_ctor(CodegenContext& ctx, const std::string& cls, llvm::Value* obj)
+{
+    auto& ci = get_class(ctx, cls);
+    if (ci.ctors.empty()) return;
+
+    bool ok = false;
+    for (auto& c : ci.ctors)
+    {
+        bool all = true;
+        for (size_t p = 0; p < c.args.size(); ++p)
+            if (p >= c.defaults.size() || !c.defaults[p]) all = false;
+        if (all) { ok = true; break; }
+    }
+    if (!ok)
+        throw std::runtime_error("Class '" + cls + "' has no default constructor: write new " + cls + "(...)");
+
+    std::vector<std::unique_ptr<Expression>> none;
+    emit_ctor_call(ctx, cls, obj, none, {});
+}
+
 class DtorBody : public Statement
 {
     std::shared_ptr<Statement> user;
@@ -41,11 +91,13 @@ public:
         {
             auto& f = ci.fields[i];
             if (f.owner != cls) continue;
-            auto* p = b.CreateStructGEP(ci.st, self, (unsigned)i + 1);
+            auto* p = b.CreateStructGEP(ci.st, self, (unsigned)i + ci.off);
             if (is_container(f.type))
                 emit_free_container(ctx, b.CreateLoad(b.getPtrTy(), p), f.type);
             else if (is_lib_type(f.type) && !lib_free_symbol(f.type).empty())
                 emit_free_lib(ctx, b.CreateLoad(b.getPtrTy(), p), f.type);
+            else if (is_rc_type(f.type))
+                emit_release(ctx, b.CreateLoad(b.getPtrTy(), p));
         }
         if (!parent.empty())
             b.CreateCall(get_class(ctx, parent).dtor, {self});
@@ -107,23 +159,18 @@ public:
         if (!parent.empty())
         {
             auto& pc = get_class(ctx, parent);
-            if (pc.ctor)
+            if (!pc.ctors.empty())
             {
-                if (base_args.size() != pc.ctor_args.size())
-                    throw std::runtime_error("Constructor of '" + parent + "' takes "
-                        + std::to_string(pc.ctor_args.size())
-                        + " argument(s): write ': " + parent + "(...)' after the constructor!");
+                llvm::Value* self = b.CreateLoad(b.getPtrTy(), ctx.variables["this"]);
 
-                std::vector<llvm::Value*> vals{b.CreateLoad(b.getPtrTy(), ctx.variables["this"])};
-                for (size_t i = 0; i < base_args.size(); ++i)
-                    vals.push_back(coerceToType(base_args[i]->codegen_expected(ctx, pc.ctor_args[i]),
-                                                type_to_llvm(pc.ctor_args[i], b), b));
-                b.CreateCall(pc.ctor, vals);
+                std::vector<std::unique_ptr<Expression>> a;
+                for (auto& e : base_args) a.push_back(std::make_unique<RefExpression>(e.get()));
+
+                emit_ctor_call(ctx, parent, self, a, {});
             }
             else if (!base_args.empty())
                 throw std::runtime_error("Class '" + parent + "' has no constructor!");
         }
-
         user->codegen(ctx);
     }
 };
@@ -140,15 +187,8 @@ public:
         auto& cur = get_class(ctx, ctx.current_class);
         if (cur.parent.empty()) throw std::runtime_error("'super' in a class without parent!");
 
-        auto& pc = get_class(ctx, cur.parent);
-        if (!pc.ctor || pc.ctor_args.size() != args.size())
-            throw std::runtime_error("Wrong super(...) arguments!");
-
-        std::vector<llvm::Value*> vals{b.CreateLoad(b.getPtrTy(), ctx.variables["this"])};
-        for (size_t i = 0; i < args.size(); ++i)
-            vals.push_back(coerceToType(args[i]->codegen_expected(ctx, pc.ctor_args[i]),
-                                        type_to_llvm(pc.ctor_args[i], b), b));
-        b.CreateCall(pc.ctor, vals);
+        llvm::Value* self = b.CreateLoad(b.getPtrTy(), ctx.variables["this"]);
+        emit_ctor_call(ctx, cur.parent, self, args, {});
     }
 };
 
@@ -160,7 +200,7 @@ class ClassDefineStatement : public Statement
     bool dtor_has_try = false;
     std::vector<FieldInfo> fields;
     std::vector<MethodDecl> methods;
-    std::optional<MethodDecl> ctor;
+    std::vector<MethodDecl> ctors;
     bool is_struct_;
 
 public:
@@ -169,7 +209,7 @@ public:
     void set_dtor(std::shared_ptr<Statement> b, bool ht = false) { dtor_body = std::move(b); dtor_has_try = ht; }
     void add_field(FieldInfo f)   { fields.push_back(std::move(f)); }
     void add_method(MethodDecl m) { methods.push_back(std::move(m)); }
-    void set_ctor(MethodDecl m)   { ctor = std::move(m); }
+    void add_ctor(MethodDecl m)   { ctors.push_back(std::move(m)); }
     const std::string& get_name() const { return name; }
 
     std::vector<std::string> deps() const
@@ -179,7 +219,7 @@ public:
         auto add = [&](const std::string& t) { if (is_struct(t)) d.push_back(t); };
         for (auto& f : fields)  add(f.type);
         for (auto& m : methods) { add(m.ret); for (auto& a : m.arg_types) add(a); }
-        if (ctor) for (auto& a : ctor->arg_types) add(a);
+        for (auto& c : ctors) for (auto& a : c.arg_types) add(a);
         return d;
     }
 
@@ -190,7 +230,7 @@ public:
         ci.st = llvm::StructType::create(ctx.context, name);
         ci.parent = parent;
         ci.is_struct = is_struct_;
-        ci.off = is_struct_ ? 0 : 1;
+        ci.off = is_struct_ ? 0 : 2;
 
         if (!parent.empty())
         {
@@ -199,8 +239,7 @@ public:
             ci.methods = p.methods;
             ci.vslots  = p.vslots;
             ci.statics = p.statics;
-            ci.ctor = p.ctor; ci.ctor_args = p.ctor_args;
-            ci.ctor_names = p.ctor_names; ci.ctor_defaults = p.ctor_defaults;
+            ci.ctors   = p.ctors;
         }
         else if (!is_struct_) ci.vslots.push_back(nullptr);
 
@@ -215,7 +254,7 @@ public:
         }
 
         std::vector<llvm::Type*> ft;
-        if (!is_struct_) ft.push_back(b.getPtrTy());
+        if (!is_struct_) { ft.push_back(b.getPtrTy()); ft.push_back(b.getInt64Ty()); }
         for (auto& f : ci.fields) ft.push_back(type_to_llvm(f.type, b));
         ci.st->setBody(ft);
 
@@ -252,12 +291,18 @@ public:
             llvm::Function::ExternalLinkage, name + ".dtor", ctx.module);
         ci.vslots[0] = ci.dtor;
 
-        if (ctor)
+        if (!ctors.empty())
         {
-            ci.ctor       = make(*ctor, name + ".new");
-            ci.ctor_args  = ctor->arg_types;
-            ci.ctor_names = ctor->arg_names;
-            ci.ctor_defaults = ctor->defaults;
+            ci.ctors.clear();
+            std::unordered_set<std::string> seen;
+            for (auto& c : ctors)
+            {
+                std::string key = mangle_name("new", c.arg_types);
+                if (!seen.insert(key).second)
+                    throw std::runtime_error("Class '" + name + "' already has a constructor with these parameter types");
+
+                ci.ctors.push_back({ make(c, name + "." + key), c.arg_types, c.arg_names, c.defaults });
+            }
         }
 
         for (auto& m : methods)
@@ -305,10 +350,11 @@ public:
 
         auto& ci = ctx.classes.at(name);
 
-        if (ctor)
+        for (size_t i = 0; i < ctors.size(); ++i)
         {
-            CtorBody cb(ctor->body, parent, ctor->base_args);
-            emit_function_body(ctx, ci.ctor, name, ctor->arg_names, ctor->arg_types, "void", cb, false, ctor->has_try);
+            CtorBody cb(ctors[i].body, parent, ctors[i].base_args);
+            emit_function_body(ctx, ci.ctors[i].fn, name, ctors[i].arg_names, ctors[i].arg_types,
+                               "void", cb, false, ctors[i].has_try);
         }
         DtorBody db(dtor_body, name, parent);
         emit_function_body(ctx, ci.dtor, name, {}, {}, "void", db, false, dtor_has_try);
@@ -341,50 +387,15 @@ public:
     {
         if (is_struct(cls)) throw std::runtime_error("Struct '" + cls + "' is a value: create it as Name(...), no 'new'");
 
-        auto& b = ctx.builder;
         auto& ci = get_class(ctx, cls);
-
         llvm::Value* obj = emit_object_alloc(ctx, cls);
 
-        if (!ci.ctor)
+        if (ci.ctors.empty())
         {
             if (!args.empty()) throw std::runtime_error("Class '" + cls + "' has no constructor!");
             return obj;
         }
-        if (has_named() || args.size() != ci.ctor_args.size())
-        {
-            NamedCand c;
-            c.types = ci.ctor_args;
-            c.names = ci.ctor_names;  c.names.resize(c.types.size());
-            for (size_t p = 0; p < c.types.size(); ++p)
-                c.has_default.push_back(p < ci.ctor_defaults.size() && ci.ctor_defaults[p]);
-
-            const ClassInfo* cp = &ci;
-            c.make_default = [cp](CodegenContext& cx, size_t p) {
-                return cp->ctor_defaults[p]->codegen_expected(cx, cp->ctor_args[p]);
-            };
-            c.emit = [cp, obj](CodegenContext& cx, std::vector<llvm::Value*>& v) -> llvm::Value* {
-                std::vector<llvm::Value*> all{obj};
-                all.insert(all.end(), v.begin(), v.end());
-                cx.builder.CreateCall(cp->ctor, all);
-                return obj;
-            };
-
-            emit_named_call(ctx, args, names, {c}, "new " + cls);
-            return obj;
-        }
-
-        if (args.size() != ci.ctor_args.size())
-            throw std::runtime_error("Wrong argument count for constructor of '" + cls + "'!");
-
-        std::vector<llvm::Value*> vals{obj};
-        for (size_t i = 0; i < args.size(); ++i)
-        {
-            llvm::Value* v = args[i]->codegen_expected(ctx, ci.ctor_args[i]);
-            if (!args[i]->is_null_literal()) check_class_assign(ctx, v, ci.ctor_args[i]);
-            vals.push_back(coerceToType(v, type_to_llvm(ci.ctor_args[i], b), b));
-        }
-        b.CreateCall(ci.ctor, vals);
+        emit_ctor_call(ctx, cls, obj, args, names);
         return obj;
     }
 
@@ -399,11 +410,12 @@ class FieldExpression : public Expression
 public:
     FieldExpression(std::unique_ptr<Expression> t, std::string n) : target(std::move(t)), name(std::move(n)) {}
 
-    llvm::Value* codegen_ptr(CodegenContext& ctx, std::string& ftype) const
+    llvm::Value* codegen_ptr(CodegenContext& ctx, std::string& ftype, bool* in_struct = nullptr) const
     {
         std::string cls;
         llvm::Value* obj = emit_base(ctx, *target, cls);
         if (!is_class(cls)) throw std::runtime_error("Type '" + cls + "' has no fields!");
+        if (in_struct) *in_struct = is_struct(cls);
         return emit_field_ptr(ctx, obj, cls, name, ftype, is_struct(cls));
     }
 
@@ -436,14 +448,17 @@ public:
     {
         auto* fe = dynamic_cast<const FieldExpression*>(target.get());
         std::string ft;
-        llvm::Value* ptr = fe->codegen_ptr(ctx, ft);
+        bool in_struct = false;
+        llvm::Value* ptr = fe->codegen_ptr(ctx, ft, &in_struct);
         llvm::Type* lt = type_to_llvm(ft, ctx.builder);
-
         llvm::Value* v = value->is_null_literal() ? llvm::Constant::getNullValue(lt)
                                                   : value->codegen_expected(ctx, ft);
         if (!value->is_null_literal()) check_class_assign(ctx, v, ft);
+        v = coerceToType(v, lt, ctx.builder);
+
+        if (is_rc_type(ft) && !in_struct) { emit_store_ref(ctx, ptr, v); return; }
         raii_release_expr(ctx, *value);
-        ctx.builder.CreateStore(coerceToType(v, lt, ctx.builder), ptr);
+        ctx.builder.CreateStore(v, ptr);
     }
 };
 
@@ -524,6 +539,7 @@ public:
                                                      + (mp->is_protected ? "protected" : "private") + "!");
                         llvm::Value* r = cx.builder.CreateCall(mp->fn, v);
                         if (mp->ret != "void") cx.value_types[r] = mp->ret;
+                        if (is_rc_type(cx.func_ret[name])) cx.owned_values.insert(r);
                         return r;
                     };
                     cands.push_back(std::move(c));
@@ -577,7 +593,7 @@ public:
 
         for (size_t i = 0; i < vals.size(); ++i)
         {
-            if (!args[i]->is_null_literal()) check_class_assign(ctx, vals[i], ci.ctor_args[i]);
+            if (!args[i]->is_null_literal()) check_class_assign(ctx, vals[i], mi->args[i]);
         }
 
         for (size_t i = 0; i < vals.size(); ++i)
@@ -585,6 +601,7 @@ public:
 
         llvm::Value* r = ctx.builder.CreateCall(mi->fn, vals);
         if (mi->ret != "void") ctx.value_types[r] = mi->ret;
+        if (is_rc_type(ctx.func_ret[name])) ctx.owned_values.insert(r);
         return r;
     }
 

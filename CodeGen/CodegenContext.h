@@ -17,6 +17,13 @@ class Statement;
 
 struct GlobalInfo { llvm::GlobalVariable* gv; std::string type; bool is_const; };
 
+struct CtorInfo
+{
+    llvm::Function* fn = nullptr;
+    std::vector<std::string> args, names;
+    std::vector<std::shared_ptr<Expression>> defaults;
+};
+
 struct ScopeVar
 {
     llvm::AllocaInst* slot;
@@ -58,8 +65,7 @@ struct ClassInfo
     std::vector<FieldInfo> fields;
     std::unordered_map<std::string, MethodInfo> methods;
     std::unordered_map<std::string, MethodInfo> statics;
-    llvm::Function* ctor = nullptr;
-    std::vector<std::string> ctor_args;
+    std::vector<CtorInfo> ctors;
     llvm::Function* dtor = nullptr;
     std::vector<llvm::Function*> vslots;
     llvm::GlobalVariable* vtable = nullptr;
@@ -69,9 +75,6 @@ struct ClassInfo
 
     bool is_struct = false;
     int  off = 1;
-
-    std::vector<std::string> ctor_names;
-    std::vector<std::shared_ptr<Expression>> ctor_defaults;
 
     int field_index(const std::string& n) const
     {
@@ -121,6 +124,8 @@ struct CodegenContext
     llvm::Function*   init_fn   = nullptr;
     llvm::BasicBlock* init_tail = nullptr;
 
+    std::vector<ScopeVar> temps;
+    std::unordered_map<llvm::Value*, llvm::AllocaInst*> temp_flags;
     std::vector<std::vector<ScopeVar>> scopes;
     std::unordered_map<std::string, llvm::AllocaInst*> var_owned;
     std::unordered_set<llvm::Value*> owned_values;
