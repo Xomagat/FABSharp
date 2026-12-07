@@ -208,6 +208,9 @@ void Lexer::tokenize_word()
         {"await",      token_type::AWAIT},
         {"un",         token_type::UN},
         {"enum",       token_type::ENUM},
+        {"switch",     token_type::SWITCH},
+        {"case",       token_type::CASE},
+        {"default",    token_type::DEFAULT},
     };
 
     auto it = keywords.find(buffer);

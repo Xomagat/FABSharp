@@ -1,3 +1,28 @@
-use namespace geo;
-int counter = 0;
-namespace geo { int counter = 5; }   // ошибка: already defined
+define main() -> int
+{
+    write "x = ";
+    input_in int x;
+
+    write "Operator: ";
+    switch (x)
+    {
+        case 1: {
+            writeln '+'; break;
+        }
+        case 2: {
+            writeln '-'; break;
+        }
+        case 3: {
+            writeln '*'; break;
+        }
+        case 4: {
+            writeln '/'; break;
+        }
+        default: {
+            writeln "none";
+        }
+    }
+
+    writeln "END";
+    return 0;
+}

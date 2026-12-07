@@ -50,6 +50,9 @@ enum token_type
     AWAIT,          // Await
     UN,             // unsigned vars
     ENUM,           // enums
+    SWITCH,         // switch
+    CASE,           // case
+    DEFAULT,        // default
 
     NULLVAL,        // Value null
     TRUEVAL,        // Value true

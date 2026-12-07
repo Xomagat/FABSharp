@@ -308,6 +308,10 @@ std::unique_ptr<Statement> Parser::statement_impl()
             consume(token_type::ENUM);
             return enum_definition();
         }
+        case token_type::SWITCH: {
+            consume(token_type::SWITCH);
+            return switch_statement();
+        }
 
         case token_type::INC:
         case token_type::DEC: {
@@ -800,6 +804,44 @@ std::unique_ptr<Statement> Parser::try_statement()
 
     return std::make_unique<TryStatement>(std::move(body), std::move(catches), std::move(fin));
 }
+
+std::unique_ptr<Statement> Parser::switch_statement()
+{
+    std::unique_ptr<Expression> expr = expression();
+    std::unordered_map<std::unique_ptr<Expression>, std::unique_ptr<Statement>> cases;
+    std::unique_ptr<Statement> defaultc = nullptr;
+
+    consume(token_type::LBRACKET);
+
+    while (!match(token_type::RBRACKET))
+    {
+        if (get(0).get_type() == token_type::CASE)
+        {
+            consume(token_type::CASE);
+            std::unique_ptr<Expression> cexpr = expression();
+            consume(token_type::COLON);
+            std::unique_ptr<Statement> body = statement_or_block();
+
+            cases[std::move(cexpr)] = std::move(body);
+        }
+        else if (get(0).get_type() == token_type::DEFAULT)
+        {
+            if (defaultc != nullptr) {
+                throw std::runtime_error("Duplicate 'default' case in 'switch'");
+            }
+            consume(token_type::DEFAULT);
+            consume(token_type::COLON);
+            defaultc = statement_or_block();
+        }
+        else
+        {
+            throw std::runtime_error("The 'switch' only allows access to the 'case' and 'default'");
+        }
+    }
+
+    return std::make_unique<SwitchStatement>(std::move(expr), std::move(cases), std::move(defaultc));
+}
+
 
 std::unique_ptr<Statement> Parser::enum_definition()
 {

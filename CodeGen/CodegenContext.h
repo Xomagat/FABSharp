@@ -39,6 +39,7 @@ struct LoopTargets
     llvm::BasicBlock* breakTarget;
     size_t try_depth = 0;
     size_t scope_depth = 0;
+    bool is_switch = false;
 };
 
 struct FieldInfo  { std::string name, type; bool is_public; std::string owner;

@@ -71,6 +71,7 @@ add_executable(fab main.cpp
         Parser/Diagnostics.h
         Parser/AST/NamedCall.h
         Parser/AST/StructList.h
+        Parser/AST/SwitchStatement.h
 )
 
 if (NOT WIN32)

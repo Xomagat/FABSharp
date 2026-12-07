@@ -38,6 +38,7 @@
 #include "AST/IOStatement.h"
 #include "AST/UseStatement.h"
 #include "AST/IncDecExpression.h"
+#include "AST/SwitchStatement.h"
 
 #include "AST/NamedCall.h"
 
@@ -96,6 +97,7 @@ private:
     std::unique_ptr<Statement> class_definition(bool is_struct = false);
     std::unique_ptr<Statement> enum_definition();
     std::unique_ptr<Statement> try_statement();
+    std::unique_ptr<Statement> switch_statement();
     std::unique_ptr<Statement> statement_or_block();
     std::unique_ptr<Statement> block();
 
