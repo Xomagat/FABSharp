@@ -227,13 +227,15 @@ extern "C" char* fab_username()
 // ---------- directories ----------
 extern "C" char* fab_cwd()
 {
-    char buf[4096];
 #ifdef _WIN32
-    if (!_getcwd(buf, sizeof buf)) buf[0] = '\0';
+    char* raw = _getcwd(nullptr, 0);
 #else
-    if (!getcwd(buf, sizeof buf)) buf[0] = '\0';
+    char* raw = getcwd(nullptr, 0);
 #endif
-    return dup_s(buf);
+    if (!raw) return dup_s("");
+    char* r = dup_s(raw);
+    free(raw);
+    return r;
 }
 
 extern "C" bool fab_chdir(const char* p)
