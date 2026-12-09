@@ -583,7 +583,7 @@ public:
         if (auto m = ci.statics.find(mangle_name(name, types)); m != ci.statics.end())
             mi = &m->second;
         else
-            mi = pick_method_converted(ci.statics, name, types);
+            mi = pick_method_converted_with_defaults(ci.statics, name, types);
 
         if (!mi)
             throw std::runtime_error("Class '" + cls + "' has no static method '" + name + "' with these arguments");
@@ -591,13 +591,22 @@ public:
             throw std::runtime_error("Static method '" + name + "' is "
                                      + (mi->is_protected ? "protected" : "private") + "!");
 
-        for (size_t i = 0; i < vals.size(); ++i)
+        const size_t actual_count = vals.size();
+
+        for (size_t i = 0; i < actual_count; ++i)
         {
             if (!args[i]->is_null_literal()) check_class_assign(ctx, vals[i], mi->args[i]);
         }
 
-        for (size_t i = 0; i < vals.size(); ++i)
+        for (size_t i = 0; i < actual_count; ++i)
             vals[i] = coerceToType(vals[i], type_to_llvm(mi->args[i], ctx.builder), ctx.builder);
+
+        for (size_t i = actual_count; i < mi->args.size(); ++i)
+        {
+            llvm::Value* v = mi->defaults[i]->codegen_expected(ctx, mi->args[i]);
+            v = coerceToType(v, type_to_llvm(mi->args[i], ctx.builder), ctx.builder);
+            vals.push_back(v);
+        }
 
         llvm::Value* r = ctx.builder.CreateCall(mi->fn, vals);
         if (mi->ret != "void") ctx.value_types[r] = mi->ret;

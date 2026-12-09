@@ -1,28 +1,12 @@
+class util
+{
+public:
+    static define twin(int a = 2) -> int
+        return a * 2;
+}
+
 define main() -> int
 {
-    write "x = ";
-    input_in int x;
-
-    write "Operator: ";
-    switch (x)
-    {
-        case 1: {
-            writeln '+'; break;
-        }
-        case 2: {
-            writeln '-'; break;
-        }
-        case 3: {
-            writeln '*'; break;
-        }
-        case 4: {
-            writeln '/'; break;
-        }
-        default: {
-            writeln "none";
-        }
-    }
-
-    writeln "END";
+    writeln util.twin();
     return 0;
 }

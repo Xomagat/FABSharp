@@ -13,7 +13,7 @@
 #include "FunctionalExpression.h"
 #include "StructList.h"
 
-inline const MethodInfo* pick_method_converted(
+inline const MethodInfo* pick_method_converted_with_defaults(
         const std::unordered_map<std::string, MethodInfo>& table,
         const std::string& name, const std::vector<std::string>& types)
 {
@@ -23,9 +23,15 @@ inline const MethodInfo* pick_method_converted(
 
     for (auto& [key, mi] : table)
     {
-        if (!key.starts_with(name + "#") || mi.args.size() != types.size()) continue;
+        if (!key.starts_with(name + "#")) continue;
+        if (mi.args.size() < types.size()) continue;
 
-        int total = 0; bool ok = true;
+        bool ok = true;
+        for (size_t i = types.size(); i < mi.args.size() && ok; ++i)
+            ok = i < mi.defaults.size() && mi.defaults[i];
+        if (!ok) continue;
+
+        int total = 0;
         for (size_t i = 0; i < types.size() && ok; ++i)
         {
             int c = conversion_cost(types[i], mi.args[i]);
