@@ -1,12 +1,42 @@
-class util
-{
-public:
-    static define twin(int a = 2) -> int
-        return a * 2;
-}
-
 define main() -> int
 {
-    writeln util.twin();
+    set<int> a = {1, 3, 2, 2};
+    writeln a;
+    writeln a.length();
+    writeln a.contains(2);
+    writeln a.contains(9);
+    writeln a.add(4);
+    writeln a.add(4);
+    writeln a.remove(3);
+    writeln a.remove(3);
+    writeln a;
+
+    set<int> b = {10, 20};
+    b.extend(a);
+    writeln b;
+    b.reserve(100);
+    writeln b.capacity() >= 100;
+
+    set<int> c = b.copy();
+    writeln c;
+
+    list<int> vals = c.values();
+    writeln vals;
+    writeln vals.length();
+
+    c.clear();
+    writeln c.empty();
+    writeln c.length();
+
+    set<string> ss = {"aa", "bb", "aa"};
+    ss.add("cc");
+    writeln ss;
+    writeln ss.contains("bb");
+    writeln ss.contains("zz");
+
+    set<int> empty = {};
+    writeln empty.length();
+    writeln empty.empty();
+
     return 0;
 }

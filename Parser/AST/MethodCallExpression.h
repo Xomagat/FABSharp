@@ -109,20 +109,23 @@ private:
                 cands.push_back(FunctionalExpression::lib_cand(inf, 1, self));
         };
 
-        if (recv_type.starts_with("list<") || recv_type.starts_with("dict<"))
+        if (recv_type.starts_with("list<") || recv_type.starts_with("dict<") || recv_type.starts_with("set<"))
         {
             bool is_list = recv_type.starts_with("list<");
+            bool is_set  = recv_type.starts_with("set<");
             std::unordered_map<std::string, std::string> subst;
             std::string suffix;
-            if (is_list) { subst = {{"T", list_elem(recv_type)}}; suffix = "_" + list_sym(list_elem(recv_type)); }
-            else { auto [k, v] = dict_kv(recv_type); subst = {{"K", k}, {"V", v}}; suffix = "_" + k + "_" + dict_sym(v); }
+            std::string kind;
+            if (is_list)      { kind = "list"; subst = {{"T", list_elem(recv_type)}}; suffix = "_" + list_sym(list_elem(recv_type)); }
+            else if (is_set)  { kind = "set";  subst = {{"T", set_elem(recv_type)}};  suffix = "_" + list_sym(set_elem(recv_type)); }
+            else { kind = "dict"; auto [k, v] = dict_kv(recv_type); subst = {{"K", k}, {"V", v}}; suffix = "_" + k + "_" + dict_sym(v); }
 
             auto fix = [&](std::string& t) {
-                if (t == "list<T>" || t == "dict<K,V>") t = recv_type;
+                if (t == "list<T>" || t == "dict<K,V>" || t == "set<T>") t = recv_type;
                 else if (auto s = subst.find(t); s != subst.end()) t = s->second;
             };
 
-            std::string pre = std::string(is_list ? "list" : "dict") + "::" + name + "#";
+            std::string pre = kind + "::" + name + "#";
             for (auto& [key, inf] : stdlib_methods)
             {
                 if (!key.starts_with(pre)) continue;
@@ -148,7 +151,8 @@ private:
             }
         }
         if ((recv_type.starts_with("list<") && (name == "addend" || name == "add" || name == "insert" || name == "set"))
-            || (recv_type.starts_with("dict<") && name == "set"))
+            || (recv_type.starts_with("dict<") && name == "set")
+            || (recv_type.starts_with("set<") && name == "add"))
             for (auto& a : args) raii_release_expr(ctx, *a);
         return emit_named_call(ctx, args, names, cands, what);
     }
@@ -213,7 +217,7 @@ public:
                 return r;
 
         const StdlibFunctionInfo* it = find_lib_method(recv_type, name, tail_types);
-        if (recv_type.starts_with("list<") || recv_type.starts_with("dict<"))
+        if (recv_type.starts_with("list<") || recv_type.starts_with("dict<") || recv_type.starts_with("set<"))
         {
             auto find_generic = [&](const char* kind) {
                 std::string prefix = std::string(kind) + "::" + name + "#" + std::to_string(tail_types.size());
@@ -225,17 +229,20 @@ public:
             };
 
             bool is_list = recv_type.starts_with("list<");
-            auto git = find_generic(is_list ? "list" : "dict");
+            bool is_set  = recv_type.starts_with("set<");
+            std::string kind = is_list ? "list" : (is_set ? "set" : "dict");
+            auto git = find_generic(kind.c_str());
             if (git == stdlib_methods.end())
                 throw std::runtime_error("Type '" + recv_type + "' has no method '" + name + "'");
 
             std::unordered_map<std::string, std::string> subst;
             std::string suffix;
-            if (is_list) { subst = {{"T", list_elem(recv_type)}}; suffix = "_" + list_sym(list_elem(recv_type)); }
+            if (is_list)      { subst = {{"T", list_elem(recv_type)}}; suffix = "_" + list_sym(list_elem(recv_type)); }
+            else if (is_set)  { subst = {{"T", set_elem(recv_type)}};  suffix = "_" + list_sym(set_elem(recv_type)); }
             else { auto [k, v] = dict_kv(recv_type); subst = {{"K", k}, {"V", v}}; suffix = "_" + k + "_" + dict_sym(v); }
 
             auto fix = [&](std::string& t) {
-                if (t == "list<T>" || t == "dict<K,V>") t = recv_type;
+                if (t == "list<T>" || t == "dict<K,V>" || t == "set<T>") t = recv_type;
                 else if (auto s = subst.find(t); s != subst.end()) t = s->second;
             };
 

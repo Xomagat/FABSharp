@@ -86,9 +86,14 @@ inline std::string list_elem(const std::string& t)
     return t.substr(5, t.size() - 6);
 }
 
+inline std::string set_elem(const std::string& t)
+{
+    return t.substr(4, t.size() - 5);
+}
+
 inline bool is_container(const std::string& t)
 {
-    return t.starts_with("list<") || t.starts_with("dict<");
+    return t.starts_with("list<") || t.starts_with("dict<") || t.starts_with("set<");
 }
 
 inline bool is_class(const std::string& t) { return class_names.contains(t); }
@@ -146,9 +151,17 @@ inline void check_elem(const std::string& what, const std::string& t, bool key)
 {
     static const std::unordered_set<std::string> vals = {"int","long","short","char","float","double","string","bool"};
     static const std::unordered_set<std::string> keys = {"int","long","short","char","string"};
+    static const std::unordered_set<std::string> set_elems = {"int","long","short","char","string"};
 
     if ((what == "list element" || what == "dict value")
     && (is_class(t) || is_container(t) || is_lib_type(t))) return;
+
+    if (what == "set element")
+    {
+        if (!set_elems.contains(t))
+            throw std::runtime_error("set element: type '" + t + "' is not supported (supported: int, long, short, char, string)");
+        return;
+    }
 
     if (!(key ? keys : vals).contains(t))
         throw std::runtime_error(what + ": type '" + t + "' is not supported");
@@ -185,6 +198,19 @@ inline std::pair<std::string, std::string> dict_kv(const std::string& t)
 inline llvm::Value* emit_container_new(CodegenContext& ctx, const std::string& t)
 {
     if (t.starts_with("list<")) return emit_list_new(ctx, t);
+    if (t.starts_with("set<"))
+    {
+        std::string e = set_elem(t);
+        check_elem("set element", e, false);
+        auto& b = ctx.builder;
+        auto fn = ctx.module.getOrInsertFunction(
+            "fab_set_new_" + list_sym(e),
+            llvm::FunctionType::get(b.getPtrTy(), {}, false));
+        llvm::Value* r = b.CreateCall(fn);
+        ctx.value_types[r] = t;
+        ctx.owned_values.insert(r);
+        return r;
+    }
 
     auto [k, v] = dict_kv(t);
     check_elem("dict key", k, true); check_elem("dict value", v, false);
@@ -208,6 +234,13 @@ inline bool emit_container_print(CodegenContext& ctx, llvm::Value* val, const st
         if (is_struct(e))
             throw std::runtime_error("Cannot print list<" + e + ">: print the fields in a foreach loop");
         sym = "fab_list_print_" + list_sym(e);
+    }
+    else if (t.starts_with("set<"))
+    {
+        std::string e = set_elem(t);
+        if (is_struct(e))
+            throw std::runtime_error("Cannot print set<" + e + ">: print the fields in a foreach loop");
+        sym = "fab_set_print_" + list_sym(e);
     }
     else if (t.starts_with("dict<"))
     {
@@ -389,6 +422,8 @@ inline void emit_free_container(CodegenContext& ctx, llvm::Value* v, const std::
     std::string sym;
     if (t.starts_with("list<"))
         sym = "fab_list_free_" + dict_sym(list_elem(t));
+    else if (t.starts_with("set<"))
+        sym = "fab_set_free_" + list_sym(set_elem(t));
     else
     {
         auto [k, val] = dict_kv(t);

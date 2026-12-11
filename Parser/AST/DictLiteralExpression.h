@@ -26,13 +26,18 @@ public:
 
     llvm::Value* codegen_expected(CodegenContext& ctx, const std::string& expected) const override
     {
+        if (expected.starts_with("set<"))
+        {
+            if (!pairs.empty())
+                throw std::runtime_error("Set literal uses {a, b, c} syntax (no ':' pairs)!");
+            return emit_container_new(ctx, expected); // empty set
+        }
+
         if (!expected.starts_with("dict<"))
-            throw std::runtime_error("Dict literal can only initialize a dict<K,V>!");
+            throw std::runtime_error("Brace literal can only initialize a dict<K,V> or an empty set<T>!");
 
         auto [k, v] = dict_kv(expected);
         llvm::Value* d = emit_container_new(ctx, expected);
-
-        StdlibFunctionInfo set_info{"fab_dict_set_" + k + "_" + v, "void", {expected, k, v}};
 
         for (auto& [key, val] : pairs)
         {

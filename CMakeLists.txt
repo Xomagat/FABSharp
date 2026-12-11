@@ -63,6 +63,7 @@ add_executable(fab main.cpp
         Parser/AST/MethodCallExpression.h
         Parser/AST/ListLiteralExpression.h
         Parser/AST/DictLiteralExpression.h
+        Parser/AST/SetLiteralExpression.h
         Parser/AST/IndexExprAndStat.h
         Parser/AST/ClassStatement.h
         Parser/AST/BuiltinExpressionAndStatement.h
@@ -109,6 +110,7 @@ add_library(fabstd STATIC
         lib/types/char.cpp
         lib/types/bool.cpp
         lib/types/dict.cpp
+        lib/types/set.cpp
         lib/libs/random.cpp
         lib/libs/io.cpp
         lib/libs/system.cpp

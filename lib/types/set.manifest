@@ -1,0 +1,22 @@
+﻿# Set methods    v0.2
+# Created on 11.12.2026
+# Last update 11.12.2026
+
+# Add / remove
+set<T>.add       fab_set_add       bool    : set<T>, T
+set<T>.remove    fab_set_remove    bool    : set<T>, T
+set<T>.clear     fab_set_clear     void    : set<T>
+set<T>.extend    fab_set_extend    void    : set<T>, set<T>
+
+# Size
+set<T>.length    fab_set_length    int     : set<T>
+set<T>.empty     fab_set_empty     bool    : set<T>
+set<T>.capacity  fab_set_capacity  int     : set<T>
+set<T>.reserve   fab_set_reserve   void    : set<T>, int
+
+# Search
+set<T>.contains  fab_set_contains  bool    : set<T>, T
+
+# Copy / convert
+set<T>.copy      fab_set_copy      set<T>  : set<T>
+set<T>.values    fab_set_values    list<T> : set<T>

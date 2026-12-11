@@ -1,4 +1,4 @@
-//
+﻿//
 // Created by Xomagat on 07.08.2026.
 //
 
@@ -420,6 +420,12 @@ std::string Parser::parse_type()
         t += "<" + parse_type() + ">";
         consume(token_type::GT);
     }
+    else if (t == "set")
+    {
+        consume(token_type::LT);
+        t += "<" + parse_type() + ">";
+        consume(token_type::GT);
+    }
     else if (t == "dict")
     {
         consume(token_type::LT);
@@ -580,13 +586,13 @@ std::unique_ptr<Statement> Parser::for_statement()
             && get(1).get_text() == "in")
         {
             std::string var = consume(token_type::WORDS).get_text();
-            consume(token_type::WORDS);       // слово 'in'
+            consume(token_type::WORDS);       // СЃР»РѕРІРѕ 'in'
             auto coll = expression();
             consume(token_type::RPARENT);
             auto body = statement_or_block();
             return std::make_unique<ForEachStatement>(t, var, std::move(coll), std::move(body));
         }
-        pos = save;                           // не foreach, обычный for
+        pos = save;                           // РЅРµ foreach, РѕР±С‹С‡РЅС‹Р№ for
     }
 
     std::unique_ptr<Statement> init;
@@ -1314,16 +1320,36 @@ std::unique_ptr<Expression> Parser::primary_impl()
     }
     if (match(token_type::LBRACKET))
     {
-        auto dict = std::make_unique<DictLiteralExpression>();
+        if (match(token_type::RBRACKET))
+            return std::make_unique<DictLiteralExpression>();
+
+        auto first = expression();
+        if (match(token_type::COLON))
+        {
+            auto dict = std::make_unique<DictLiteralExpression>();
+            auto val = expression();
+            dict->add_pair(std::move(first), std::move(val));
+            match(token_type::COMMA);
+            while (!match(token_type::RBRACKET))
+            {
+                auto key = expression();
+                consume(token_type::COLON);
+                auto v = expression();
+                dict->add_pair(std::move(key), std::move(v));
+                match(token_type::COMMA);
+            }
+            return dict;
+        }
+
+        auto set = std::make_unique<SetLiteralExpression>();
+        set->add_item(std::move(first));
+        match(token_type::COMMA);
         while (!match(token_type::RBRACKET))
         {
-            auto key = expression();
-            consume(token_type::COLON);
-            auto val = expression();
-            dict->add_pair(std::move(key), std::move(val));
+            set->add_item(expression());
             match(token_type::COMMA);
         }
-        return dict;
+        return set;
     }
     if (match(token_type::LSQUARE))
     {
@@ -1484,6 +1510,7 @@ bool is_known_type(std::string& type)
     if (type == "list")    return true;
     if (type == "dict")    return true;
     if (type == "ldouble") return true;
+    if (type == "set")     return true;
     if (is_lib_type(type)) return true;
 
     return false;
@@ -1654,6 +1681,7 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
 
         std::string recv = type;
         if (type == "list<T>")   type = "list";
+        if (type == "set<T>")    type = "set";
         if (type == "dict<K,V>") type = "dict";
 
         if (!is_known_type(type))
@@ -1874,3 +1902,4 @@ std::unique_ptr<Expression> Parser::lib_ctor_call(const std::string& type)
                     { f->add_arg(std::move(n), std::move(e)); });
     return f;
 }
+
