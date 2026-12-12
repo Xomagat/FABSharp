@@ -212,6 +212,7 @@ void Lexer::tokenize_word()
         {"switch",     token_type::SWITCH},
         {"case",       token_type::CASE},
         {"default",    token_type::DEFAULT},
+        {"is",         token_type::IS},
     };
 
     auto it = keywords.find(buffer);

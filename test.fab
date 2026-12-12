@@ -1,42 +1,25 @@
-define main() -> int
-{
-    set<int> a = {1, 3, 2, 2};
-    writeln a;
-    writeln a.length();
-    writeln a.contains(2);
-    writeln a.contains(9);
-    writeln a.add(4);
-    writeln a.add(4);
-    writeln a.remove(3);
-    writeln a.remove(3);
-    writeln a;
+class Animal { public: define speak() -> void { writeln "a"; } }
+class Dog : Animal { public: define speak() -> void { writeln "d"; } }
 
-    set<int> b = {10, 20};
-    b.extend(a);
-    writeln b;
-    b.reserve(100);
-    writeln b.capacity() >= 100;
+define main() -> int {
+    Dog d = new Dog();
+    Animal a = d;
 
-    set<int> c = b.copy();
-    writeln c;
+    writeln d is Dog;      // true
+    writeln d is Animal;   // true  (наследование)
+    writeln a is Animal;   // true
 
-    list<int> vals = c.values();
-    writeln vals;
-    writeln vals.length();
+    writeln;
 
-    c.clear();
-    writeln c.empty();
-    writeln c.length();
+    int x = 10;
+    writeln x is int;      // true
+    writeln x is short;    // false
+    writeln x is long;     // false
 
-    set<string> ss = {"aa", "bb", "aa"};
-    ss.add("cc");
-    writeln ss;
-    writeln ss.contains("bb");
-    writeln ss.contains("zz");
+    writeln;
 
-    set<int> empty = {};
-    writeln empty.length();
-    writeln empty.empty();
+    string s = "hi";
+    writeln s is string;   // true
 
     return 0;
 }

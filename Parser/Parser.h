@@ -23,8 +23,9 @@
 #include "AST/ListLiteralExpression.h"
 #include "AST/DictLiteralExpression.h"
 #include "AST/SetLiteralExpression.h"
-#include "AST/BuiltinExpressionAndStatement.h"
+#include "AST/IsExpression.h"
 
+#include "AST/BuiltinExpressionAndStatement.h"
 #include "AST/IndexExprAndStat.h"
 
 #include "AST/Statement.h"

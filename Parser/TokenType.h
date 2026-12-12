@@ -53,6 +53,7 @@ enum token_type
     SWITCH,         // switch
     CASE,           // case
     DEFAULT,        // default
+    IS,             // Command is
 
     NULLVAL,        // Value null
     TRUEVAL,        // Value true
@@ -137,7 +138,11 @@ inline std::unordered_map<token_type, std::string> tokens_string = {
     {STRUCT,     "struct"},
     {AWAIT,      "await"},
     {UN,         "un"},
-    {ENUM,       "ENUM"},
+    {ENUM,       "enum"},
+    {SWITCH,     "switch"},
+    {CASE,       "case"},
+    {DEFAULT,    "default"},
+    {IS,         "is"},
 
     {NULLVAL,    "null"},
     {TRUEVAL,    "true"},

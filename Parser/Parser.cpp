@@ -1071,6 +1071,12 @@ std::unique_ptr<Expression> Parser::conditional()
             expr = std::make_unique<ConditionalExpression>("<", std::move(expr), additive());
             continue;
         }
+        if (match(token_type::IS))
+        {
+            std::string type = parse_type();
+            expr = std::make_unique<IsExpression>(std::move(expr), std::move(type));
+            continue;
+        }
         break;
     }
 
