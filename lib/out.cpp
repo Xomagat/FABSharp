@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "float_fmt.h"
+
 // Fast output for write / writeln. Everything goes through the normal stdout buffer,
 // so the order with printf (lists, console, ldouble) is preserved.
 // No format parsing: strings are written with fwrite, integers with our own itoa.
@@ -99,20 +101,57 @@ static void out_u64(unsigned long long u, bool neg, bool nl)
 extern "C" void fab_out_u64(unsigned long long x)   { out_u64(x, false, false); }
 extern "C" void fab_out_u64ln(unsigned long long x) { out_u64(x, false, true); }
 
-// Floating point: same output as before (%.17g / %.9g), but without printf's format parsing
-static void out_fp(double v, const char* fmt, bool nl)
+// Floating point: shortest text that parses back to the same value
+// (3.14 instead of 3.1400000000000001).
+static void out_fp(const char* buf, int n, bool nl)
 {
     ensure_init();
-    char buf[48];
-    int n = snprintf(buf, sizeof buf - 1, fmt, v);
     if (n < 0) return;
-    if (nl) buf[n++] = '\n';
     FAB_WRITE(buf, (size_t)n);
+    if (nl) FAB_PUTC('\n');
 }
-extern "C" void fab_out_f64(double v)   { ensure_init(); out_fp(v, "%.17g", false); }
-extern "C" void fab_out_f64ln(double v) { ensure_init(); out_fp(v, "%.17g", true); }
-extern "C" void fab_out_f32(float v)    { ensure_init(); out_fp((double)v, "%.9g", false); }
-extern "C" void fab_out_f32ln(float v)  { ensure_init(); out_fp((double)v, "%.9g", true); }
+extern "C" void fab_out_f64(double v)
+{
+    char buf[48];
+    int n = fab_fmt_f64(buf, sizeof buf, v);
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    out_fp(buf, n, false);
+}
+extern "C" void fab_out_f64ln(double v)
+{
+    char buf[48];
+    int n = fab_fmt_f64(buf, sizeof buf, v);
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    out_fp(buf, n, true);
+}
+extern "C" void fab_out_f32(float v)
+{
+    char buf[48];
+    int n = fab_fmt_f32(buf, sizeof buf, v);
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    out_fp(buf, n, false);
+}
+extern "C" void fab_out_f32ln(float v)
+{
+    char buf[48];
+    int n = fab_fmt_f32(buf, sizeof buf, v);
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    out_fp(buf, n, true);
+}
+extern "C" void fab_out_ldouble(long double v)
+{
+    char buf[64];
+    int n = fab_fmt_f80(buf, sizeof buf, v);
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    out_fp(buf, n, false);
+}
+extern "C" void fab_out_ldoubleln(long double v)
+{
+    char buf[64];
+    int n = fab_fmt_f80(buf, sizeof buf, v);
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    out_fp(buf, n, true);
+}
 
 extern "C" void fab_input_done(int rc)
 {

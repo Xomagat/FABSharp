@@ -9,6 +9,7 @@
 #include <limits.h>
 
 #include "../alloc.h"
+#include "../float_fmt.h"
 
 // NOTE: IndexExpression reads `data` directly from the list pointer,
 // so `data` must stay the first field of the struct.
@@ -336,8 +337,9 @@ inline void print_elem(short v)         { printf("%d", v); }
 inline void print_elem(char v)          { printf("%c", v); }
 inline void print_elem(unsigned char v) { printf("%s", v ? "true" : "false"); }
 inline void print_elem(long long v)     { printf("%lld", v); }
-inline void print_elem(float v)         { printf("%f", (double)v); }
-inline void print_elem(double v)        { printf("%f", v); }
+inline void print_fp(char* b, int n)    { if (n > 0) fwrite(b, 1, (size_t)n, stdout); }
+inline void print_elem(float v)         { char b[48]; int n = fab_fmt_f32(b, sizeof b, v); if (n >= (int)sizeof b) n = (int)sizeof b - 1; print_fp(b, n); }
+inline void print_elem(double v)        { char b[48]; int n = fab_fmt_f64(b, sizeof b, v); if (n >= (int)sizeof b) n = (int)sizeof b - 1; print_fp(b, n); }
 inline void print_elem(const char* v)   { printf("%s", v ? v : ""); }
 inline void print_elem(void* v)         { printf("%p", v); }
 
@@ -358,8 +360,8 @@ inline int fmt_elem(char* b, size_t n, short v)         { return snprintf(b, n, 
 inline int fmt_elem(char* b, size_t n, char v)          { return snprintf(b, n, "%c", v); }
 inline int fmt_elem(char* b, size_t n, unsigned char v) { return snprintf(b, n, "%s", v ? "true" : "false"); }
 inline int fmt_elem(char* b, size_t n, long long v)     { return snprintf(b, n, "%lld", v); }
-inline int fmt_elem(char* b, size_t n, float v)         { return snprintf(b, n, "%.9g", (double)v); }
-inline int fmt_elem(char* b, size_t n, double v)        { return snprintf(b, n, "%.17g", v); }
+inline int fmt_elem(char* b, size_t n, float v)         { return fab_fmt_f32(b, (int)n, v); }
+inline int fmt_elem(char* b, size_t n, double v)        { return fab_fmt_f64(b, (int)n, v); }
 inline int fmt_elem(char* b, size_t n, const char* v)   { return snprintf(b, n, "%s", v ? v : ""); }
 inline int fmt_elem(char* b, size_t n, void* v)         { return snprintf(b, n, "%p", v); }
 

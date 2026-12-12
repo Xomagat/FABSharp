@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../alloc.h"
+#include "../float_fmt.h"
 
 extern "C" int         fab_list_length_string(void* l);
 extern "C" const char* fab_list_get_string(void* l, int i);
@@ -128,18 +129,28 @@ static void sb_put_i64(FabSb* s, long long x)
     sb_put(s, e, (size_t)(buf + sizeof buf - e));
 }
 
-static void sb_put_fp(FabSb* s, const char* fmt, double v)
+static void sb_put_fp(FabSb* s, const char* buf, int n)
 {
-    char buf[48];
-    int n = snprintf(buf, sizeof buf, fmt, v);
-    if (n > 0) sb_put(s, buf, (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1));
+    if (n > 0) sb_put(s, buf, (size_t)n);
 }
 
 extern "C" void fab_sb_append_short(void* h, short x)      { sb_put_i64((FabSb*)h, x); }
 extern "C" void fab_sb_append_int(void* h, int x)          { sb_put_i64((FabSb*)h, x); }
 extern "C" void fab_sb_append_long(void* h, long long x)   { sb_put_i64((FabSb*)h, x); }
-extern "C" void fab_sb_append_float(void* h, float x)      { sb_put_fp((FabSb*)h, "%.9g", (double)x); }
-extern "C" void fab_sb_append_double(void* h, double x)    { sb_put_fp((FabSb*)h, "%.17g", x); }
+extern "C" void fab_sb_append_float(void* h, float x)
+{
+    char buf[48];
+    int n = fab_fmt_f32(buf, sizeof buf, x);
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    sb_put_fp((FabSb*)h, buf, n);
+}
+extern "C" void fab_sb_append_double(void* h, double x)
+{
+    char buf[48];
+    int n = fab_fmt_f64(buf, sizeof buf, x);
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    sb_put_fp((FabSb*)h, buf, n);
+}
 extern "C" void fab_sb_append_bool(void* h, unsigned char x)
 {
     sb_put((FabSb*)h, (x & 1) ? "true" : "false", (x & 1) ? 4 : 5);

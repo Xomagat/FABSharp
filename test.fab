@@ -1,26 +1,5 @@
-use system;
-use json;
-
 define main() -> int
 {
-    string url = "https://api.github.com/repos/Xomagat/FABSharp";
-    string body = system_output($"curl -sL -A FABSharp {url}");
-
-    json j = json_parse(body);
-    if (!j.is_valid())
-    {
-        writeln "Не удалось разобрать JSON: " + json_error();
-        writeln body;
-        return 1;
-    }
-
-    if (!j.has("stargazers_count"))
-    {
-        writeln "Ошибка API: " + j.get_str("message", "нет поля stargazers_count");
-        return 1;
-    }
-
-    int stars = j.get_int("stargazers_count", 0);
-    writeln $"Stars: {stars}";
+    writeln 3.14;
     return 0;
 }

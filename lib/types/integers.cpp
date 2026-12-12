@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "../alloc.h"
+#include "../float_fmt.h"
 #define malloc(n) bump_alloc(n)
 
 static char* dup_buf(const char* s, size_t n)
@@ -33,10 +34,19 @@ static char* fab_i64_str(long long x)
     return dup_buf(end, (size_t)(buf + sizeof buf - end));
 }
 
-static char* fab_fp_str(const char* fmt, double v)
+static char* fab_f32_str(float v)
 {
     char buf[48];
-    int n = snprintf(buf, sizeof buf, fmt, v);
+    int n = fab_fmt_f32(buf, sizeof buf, v);
+    if (n < 0) n = 0;
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    return dup_buf(buf, (size_t)n);
+}
+
+static char* fab_f64_str(double v)
+{
+    char buf[48];
+    int n = fab_fmt_f64(buf, sizeof buf, v);
     if (n < 0) n = 0;
     if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
     return dup_buf(buf, (size_t)n);
@@ -45,7 +55,7 @@ static char* fab_fp_str(const char* fmt, double v)
 static char* fab_ld_str(long double v)
 {
     char buf[64];
-    int n = snprintf(buf, sizeof buf, "%.21Lg", v);
+    int n = fab_fmt_f80(buf, sizeof buf, v);
     if (n < 0) n = 0;
     if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
     return dup_buf(buf, (size_t)n);
@@ -128,9 +138,9 @@ static double round_away(double x)
     return x < 0 ? -r : r;
 }
 
-// FMT - printf format: "%.9g" for float, "%.17g" for double
-#define FAB_FLOATING(NAME, T, FMT) \
-    extern "C" char* fab_to_str_##NAME(T x)         { return fab_fp_str(FMT, (double)x); } \
+// TO_STR - shortest round-trip formatter for this type
+#define FAB_FLOATING(NAME, T, TO_STR) \
+    extern "C" char* fab_to_str_##NAME(T x)         { return TO_STR(x); } \
     extern "C" bool  fab_is_positive_##NAME(T x)    { return x > 0; } \
     extern "C" bool  fab_is_negative_##NAME(T x)    { return x < 0; } \
     extern "C" bool  fab_is_zero_##NAME(T x)        { return x == 0; } \
@@ -150,12 +160,12 @@ static double round_away(double x)
     extern "C" long long fab_to_long_##NAME(T x)    { return fab_sat((double)x, (-9223372036854775807LL - 1), 9223372036854775807LL); }
 
 // Float
-FAB_FLOATING(float, float, "%.9g")
+FAB_FLOATING(float, float, fab_f32_str)
 extern "C" double      fab_to_double_float(float x)  { return (double)x; }
 extern "C" long double fab_to_ldouble_float(float x) { return (long double)x; }
 
 // Double
-FAB_FLOATING(double, double, "%.17g")
+FAB_FLOATING(double, double, fab_f64_str)
 extern "C" float       fab_to_float_double(double x)   { return (float)x; }
 extern "C" long double fab_to_ldouble_double(double x)  { return (long double)x; }
 

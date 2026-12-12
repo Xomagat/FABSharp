@@ -9,6 +9,7 @@
 #include <limits.h>
 
 #include "../alloc.h"
+#include "../float_fmt.h"
 
 // Lists (list.cpp): keys() and values() build lists
 #define FAB_LIST_IMPORT(NAME, T) \
@@ -323,8 +324,9 @@ inline void print_elem(short v)         { printf("%d", v); }
 inline void print_elem(char v)          { printf("%c", v); }
 inline void print_elem(unsigned char v) { printf("%s", v ? "true" : "false"); }
 inline void print_elem(long long v)     { printf("%lld", v); }
-inline void print_elem(float v)         { printf("%f", (double)v); }
-inline void print_elem(double v)        { printf("%f", v); }
+inline void print_fp(char* b, int n)    { if (n > 0) fwrite(b, 1, (size_t)n, stdout); }
+inline void print_elem(float v)         { char b[48]; int n = fab_fmt_f32(b, sizeof b, v); if (n >= (int)sizeof b) n = (int)sizeof b - 1; print_fp(b, n); }
+inline void print_elem(double v)        { char b[48]; int n = fab_fmt_f64(b, sizeof b, v); if (n >= (int)sizeof b) n = (int)sizeof b - 1; print_fp(b, n); }
 inline void print_elem(const char* v)   { printf("%s", v ? v : ""); }
 inline void print_elem(void* v)         { printf("%p", v); }
 
