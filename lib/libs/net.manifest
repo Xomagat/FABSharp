@@ -1,0 +1,65 @@
+# Network functions v0.1
+# Created on 12.12.2026
+# Last update 12.12.2026
+
+class socket free fab_net_socket_free
+
+# Library state
+net_init          fab_net_init          bool   :
+net_shutdown      fab_net_shutdown      void   :
+net_is_ready      fab_net_is_ready      bool   :
+net_last_error    fab_net_last_error    string :
+net_error_code    fab_net_error_code    int    :
+net_clear_error   fab_net_clear_error   void   :
+
+# DNS and host info
+resolve           fab_net_resolve       string       : string
+resolve_all       fab_net_resolve_all   list<string> : string
+net_is_ip         fab_net_is_ip         bool         : string
+net_hostname      fab_net_hostname      string       :
+
+# TCP client
+tcp_connect       fab_net_tcp_connect         socket : string, int
+tcp_connect       fab_net_tcp_connect_timeout socket : string, int, int
+
+# TCP server
+tcp_listen        fab_net_tcp_listen_any      socket : int
+tcp_listen        fab_net_tcp_listen          socket : string, int
+tcp_listen        fab_net_tcp_listen_backlog  socket : string, int, int
+
+# UDP
+udp_open          fab_net_udp_open    socket :
+udp_open6         fab_net_udp_open6   socket :
+
+# State
+socket.close        fab_net_socket_close        void   : socket
+socket.is_open      fab_net_socket_is_open      bool   : socket
+socket.eof          fab_net_socket_eof          bool   : socket
+socket.is_tcp       fab_net_socket_is_tcp       bool   : socket
+socket.is_udp       fab_net_socket_is_udp       bool   : socket
+socket.fd           fab_net_socket_fd           int    : socket
+socket.address      fab_net_socket_address      string : socket
+socket.port         fab_net_socket_port         int    : socket
+socket.peer         fab_net_socket_peer         string : socket
+socket.last_peer    fab_net_socket_last_peer    string : socket
+socket.set_timeout  fab_net_socket_set_timeout  bool   : socket, int
+socket.set_nodelay  fab_net_socket_set_nodelay  bool   : socket, bool
+socket.set_reuse    fab_net_socket_set_reuse    bool   : socket, bool
+socket.set_blocking fab_net_socket_set_blocking bool   : socket, bool
+
+# TCP: bind, listen, accept, connect
+socket.bind         fab_net_socket_bind         bool   : socket, string, int
+socket.listen       fab_net_socket_listen       bool   : socket, int
+socket.accept       fab_net_socket_accept       socket : socket
+socket.connect      fab_net_socket_connect      bool   : socket, string, int
+socket.shutdown     fab_net_socket_shutdown     void   : socket
+
+# Data
+socket.send         fab_net_socket_send         int    : socket, string
+socket.send_all     fab_net_socket_send_all     bool   : socket, string
+socket.send_line    fab_net_socket_send_line    int    : socket, string
+socket.recv         fab_net_socket_recv         string : socket, int
+socket.recv_line    fab_net_socket_recv_line    string : socket
+socket.recv_all     fab_net_socket_recv_all     string : socket
+socket.send_to      fab_net_socket_send_to      int    : socket, string, int, string
+socket.recv_from    fab_net_socket_recv_from    string : socket, int

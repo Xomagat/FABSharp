@@ -125,6 +125,7 @@ add_library(fabstd STATIC
         lib/libs/path.cpp
         lib/libs/convert.cpp
         lib/libs/json.cpp
+        lib/libs/net.cpp
 )
 
 if (MSVC)
