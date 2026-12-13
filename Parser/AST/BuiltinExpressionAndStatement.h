@@ -17,9 +17,9 @@
 
 inline llvm::Value* emit_size_of(CodegenContext& ctx, llvm::Type* t)
 {
-    auto& b = ctx.builder;
-    auto* nullp = llvm::ConstantPointerNull::get(b.getPtrTy());
-    return b.CreatePtrToInt(b.CreateGEP(t, nullp, {b.getInt32(1)}), b.getInt64Ty());
+    const llvm::DataLayout& dl = ctx.module.getDataLayout();
+    uint64_t bits = dl.getTypeSizeInBits(t);
+    return ctx.builder.getInt64(bits);
 }
 
 inline int exc_type_id(const std::string& t)

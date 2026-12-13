@@ -73,6 +73,7 @@ add_executable(fab main.cpp
         Parser/AST/NamedCall.h
         Parser/AST/StructList.h
         Parser/AST/SwitchStatement.h
+        Parser/AST/IsExpression.h
 )
 
 if (NOT WIN32)

@@ -1,5 +1,6 @@
 define main() -> int
 {
-    writeln 3.14;
+    long double a = 3.1415L;
+    writeln size_of(a);
     return 0;
 }
