@@ -1,6 +1,8 @@
+use strbuf;
+
 define main() -> int
 {
-    long double a = 3.1415L;
-    writeln size_of(a);
+    strbuf a = sb_new("");
+    delete a;
     return 0;
 }

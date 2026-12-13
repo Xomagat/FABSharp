@@ -1539,11 +1539,17 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
 
     while (std::getline(file, line))
     {
-        if (line.empty() || line[0] == '#') continue;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        bool in_q = false;
+        for (size_t i = 0; i < line.size(); ++i)
+        {
+            if (line[i] == '"' || line[i] == '\'') in_q = !in_q;
+            else if (!in_q && line[i] == '#') { line.resize(i); break; }
+        }
         std::istringstream iss(line);
 
         std::string head;
-        iss >> head;
+        if (!(iss >> head) || head.empty()) continue;
 
         if (head == "getter")
         {
@@ -1687,7 +1693,6 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
 
         std::string recv = type;
         if (type == "list<T>")   type = "list";
-        if (type == "set<T>")    type = "set";
         if (type == "dict<K,V>") type = "dict";
 
         if (!is_known_type(type))
