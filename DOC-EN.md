@@ -2208,12 +2208,8 @@ While the program runs, the errors `Index out of range`, `Division by zero`, and
 
 Version 0.5 is not the end of the road. Not yet supported:
 
-- the exponentiation operator `^` and bitwise operators (use `pow` from `math` and the `bits` library);
 - comparison with `null` (`x == null`);
-- concatenating a string with a number or character via `+` (use `$"..."` or `to_str()`);
-- nested lists and dictionaries (`list<list<int>>`);
 - compound assignment for list elements and fields via dot (`a[i] += 1`, `obj.x += 1`; use `++` or the full form);
-- the `byte` type;
 - reading a whole line via `input_in` (there is `console.read_line()`);
 - your own templates (generics);
 - sets, queues, and other collections.
@@ -2221,7 +2217,6 @@ Version 0.5 is not the end of the road. Not yet supported:
 ## Known issues
 
 - Memory for strings, lists, and dictionaries is not freed automatically (strings are never freed at all). For short programs this is fine, but in long loops free unneeded lists and dictionaries with `delete`.
-- Reading a string character by index `s[i]` doesn't check bounds, unlike `at(i)`.
 - Floating-point numbers inside lists and dictionaries are printed with six digits after the decimal point.
 - Output from several threads at once may get interleaved: protect it with a mutex.
 - `bit_mask(n)` always returns a `long`.
