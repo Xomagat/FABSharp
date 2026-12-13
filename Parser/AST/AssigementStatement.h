@@ -437,6 +437,11 @@ inline void emit_free_container(CodegenContext& ctx, llvm::Value* v, const std::
 
 inline llvm::Type* type_to_llvm(const std::string& type, llvm::IRBuilder<>& builder)
 {
+    if (is_pointer(type))
+    {
+        type_to_llvm(pointee(type), builder);   // validate the pointee type
+        return builder.getPtrTy();
+    }
     if (is_unsigned(type)) return type_to_llvm(signed_of(type), builder);
     if (type == "void")     return builder.getVoidTy();
     if (type == "int")      return builder.getInt32Ty();
@@ -1059,6 +1064,28 @@ public:
                 b.CreateStore(new_own, oit->second)->setVolatile(vol);
                 return;
             }
+
+            if (is_pointer(vt) && !is_rc_type(pointee(vt)))
+            {
+                auto& b = context.builder;
+                auto* old_val = b.CreateLoad(b.getPtrTy(), it->second);
+                old_val->setVolatile(context.volatile_locals);
+
+                llvm::Function* fn_cur = b.GetInsertBlock()->getParent();
+                auto* freeBB = llvm::BasicBlock::Create(context.context, "ptr.free", fn_cur);
+                auto* contBB = llvm::BasicBlock::Create(context.context, "ptr.cont", fn_cur);
+
+                b.CreateCondBr(b.CreateICmpNE(old_val, val), freeBB, contBB);
+
+                b.SetInsertPoint(freeBB);
+                auto fn = context.module.getOrInsertFunction("fab_ptr_delete",
+                    llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy()}, false));
+                b.CreateCall(fn, {old_val});
+                b.CreateBr(contBB);
+
+                b.SetInsertPoint(contBB);
+            }
+
 
             context.builder.CreateStore(val, it->second)->setVolatile(context.volatile_locals);
             return;

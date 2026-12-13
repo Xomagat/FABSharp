@@ -147,3 +147,49 @@ extern "C" char* fab_concat_n(const char** parts, int n)
     *p = '\0';
     return r;
 }
+// ---- raw pointers: 'new int(value)' allocates heap memory, 'delete p' frees it ----
+// The table lets 'delete' tell a heap pointer from the address of a local
+// variable (deleting stack memory would corrupt the heap).
+static void** g_ptr_tab = nullptr;
+static size_t g_ptr_len = 0, g_ptr_cap = 0;
+
+static void ptr_track(void* p)
+{
+    if (g_ptr_len == g_ptr_cap)
+    {
+        size_t cap = g_ptr_cap ? g_ptr_cap * 2 : 64;
+        void** t = (void**)realloc(g_ptr_tab, cap * sizeof(void*));
+        if (!t) fab_oom();
+        g_ptr_tab = t;
+        g_ptr_cap = cap;
+    }
+    g_ptr_tab[g_ptr_len++] = p;
+}
+
+static int ptr_untrack(void* p)
+{
+    for (size_t i = 0; i < g_ptr_len; ++i)
+        if (g_ptr_tab[i] == p)
+        {
+            g_ptr_tab[i] = g_ptr_tab[--g_ptr_len];
+            return 1;
+        }
+    return 0;
+}
+
+extern "C" void* fab_ptr_new(long long n)
+{
+    if (n <= 0) n = 1;
+    void* p = calloc(1, (size_t)n);
+    if (!p) fab_oom();
+    ptr_track(p);
+    return p;
+}
+
+extern "C" int fab_ptr_delete(void* p)
+{
+    if (!p) return 1;
+    if (!ptr_untrack(p)) return 0;
+    free(p);
+    return 1;
+}

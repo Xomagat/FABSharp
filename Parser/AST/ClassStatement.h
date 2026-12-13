@@ -484,12 +484,39 @@ public:
             else if (auto* g = find_global(ctx, name)) { slot = g->gv; type = g->type; }
             if (!slot) throw std::runtime_error("Variable {" + name + "} not found!");
             if (is_struct(type)) throw std::runtime_error("Struct is a value type, 'delete' is not needed");
-            if (!is_container(type) && !is_lib_type(type) && !is_class(type))
-                throw std::runtime_error("Cannot delete a value of type '" + type + "'!");
 
             bool vol = is_local && (ctx.volatile_locals || !ctx.try_collectors.empty());
             auto* v = b.CreateLoad(b.getPtrTy(), slot);
             if (vol) v->setVolatile(true);
+
+            if (is_pointer(type))
+            {
+                std::string pt = pointee(type);
+
+                if (is_rc_type(pt))
+                {
+                    emit_release(ctx, v);
+                }
+                else
+                {
+                    auto fn = ctx.module.getOrInsertFunction("fab_ptr_delete",
+                        llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy()}, false));
+                    b.CreateCall(fn, {v});
+                }
+
+                if (is_local)
+                {
+                    ctx.variables.erase(name);
+                    ctx.var_types.erase(name);
+                    ctx.const_vars.erase(name);
+                    ctx.var_owned.erase(name);
+                }
+                continue;
+            }
+
+
+            if (!is_container(type) && !is_lib_type(type) && !is_class(type))
+                throw std::runtime_error("Cannot delete a value of type '" + type + "'!");
 
             if (is_local) raii_release_var(ctx, name);
             b.CreateStore(llvm::Constant::getNullValue(b.getPtrTy()), slot)->setVolatile(vol);

@@ -29,9 +29,7 @@ public:
         context.builder.CreateBr(condBB);
 
         context.builder.SetInsertPoint(condBB);
-        llvm::Value* condVal = condition->codegen(context);
-        if (!condVal->getType()->isIntegerTy(1))
-            condVal = context.builder.CreateICmpNE(condVal, llvm::ConstantInt::get(condVal->getType(), 0), "loopcondval");
+        llvm::Value* condVal = to_bool(condition->codegen(context), context.builder);
         context.builder.CreateCondBr(condVal, bodyBB, endBB);
 
         context.builder.SetInsertPoint(bodyBB);
@@ -80,9 +78,7 @@ public:
             context.builder.CreateBr(condBB);
 
         context.builder.SetInsertPoint(condBB);
-        llvm::Value* condVal = condition->codegen(context);
-        if (!condVal->getType()->isIntegerTy(1))
-            condVal = context.builder.CreateICmpNE(condVal, llvm::ConstantInt::get(condVal->getType(), 0), "dowhilecondval");
+        llvm::Value* condVal = to_bool(condition->codegen(context), context.builder);
         context.builder.CreateCondBr(condVal, bodyBB, endBB);
 
         context.builder.SetInsertPoint(endBB);
@@ -127,9 +123,7 @@ public:
         context.builder.SetInsertPoint(condBB);
         if (condition)
         {
-            llvm::Value* condVal = condition->codegen(context);
-            if (!condVal->getType()->isIntegerTy(1))
-                condVal = context.builder.CreateICmpNE(condVal, llvm::ConstantInt::get(condVal->getType(), 0), "forcondval");
+            llvm::Value* condVal = to_bool(condition->codegen(context), context.builder);
             context.builder.CreateCondBr(condVal, bodyBB, endBB);
         }
         else

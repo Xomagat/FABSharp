@@ -321,6 +321,23 @@ std::unique_ptr<Statement> Parser::statement_impl()
             return std::make_unique<FunctionStatement>(std::move(e));
         }
 
+        case token_type::MULT:
+        case token_type::AMP:
+        case token_type::LPARENT: {
+            auto e = expression();
+            if (match(token_type::EQ))
+            {
+                auto v = expression();
+                if (!match(token_type::SEMI)) throw std::runtime_error("You miss the ;");
+                if (dynamic_cast<FieldExpression*>(e.get()))
+                    return std::make_unique<FieldAssignStatement>(std::move(e), std::move(v));
+                if (dynamic_cast<IndexExpression*>(e.get()))
+                    return std::make_unique<IndexAssignStatement>(std::move(e), std::move(v));
+                return std::make_unique<LValueAssignStatement>(std::move(e), std::move(v));
+            }
+            if (!match(token_type::SEMI)) throw std::runtime_error("You miss the ;");
+            return std::make_unique<FunctionStatement>(std::move(e));
+        }
         case token_type::WORDS: {
             int len = chain_len(0);
             if (get(len).get_type() == token_type::INC || get(len).get_type() == token_type::DEC)
@@ -396,11 +413,17 @@ std::string Parser::parse_type()
     {
         int len = chain_len(0);
         std::string text = chain_text(0, len);
-        std::string cls = resolve_class(text);
-        if (!cls.empty())                    { pos += len; return cls; }
-        std::string en = resolve_enum(text);
-        if (!en.empty())                     { pos += len; return en; }
-        if (len == 1 && is_lib_type(text))   { pos++;      return text; }
+        std::string named;
+        if (std::string cls = resolve_class(text); !cls.empty()) named = cls;
+        else if (std::string en = resolve_enum(text); !en.empty()) named = en;
+        else if (len == 1 && is_lib_type(text)) named = text;
+
+        if (!named.empty())
+        {
+            pos += len;
+            while (match(token_type::MULT)) named += "*";
+            return named;
+        }
     }
 
     std::string t;
@@ -436,6 +459,8 @@ std::string Parser::parse_type()
 
         t = "dict<" + k + "," + v + ">";
     }
+    while (match(token_type::MULT))
+        t += "*";
     return t;
 }
 
@@ -1149,6 +1174,10 @@ std::unique_ptr<Expression> Parser::unary()
         return std::make_unique<UnaryExpression>('-', std::move(unary()));
     if (match(token_type::PLUS))
         return std::make_unique<UnaryExpression>('+', std::move(unary()));
+    if (match(token_type::MULT))
+        return std::make_unique<UnaryExpression>('*', std::move(unary()));
+    if (match(token_type::AMP))
+        return std::make_unique<UnaryExpression>('&', std::move(unary()));
     if (match(token_type::AWAIT))
         return std::make_unique<AwaitExpression>(unary());
 
@@ -1369,6 +1398,28 @@ std::unique_ptr<Expression> Parser::primary_impl()
     }
     if (match(token_type::NEW))
     {
+        std::string head = get(0).get_text();
+        bool scalar = get(0).get_type() == token_type::UN
+            || (get(0).get_type() == token_type::TYPES
+                && (head == "int" || head == "short" || head == "long" || head == "char"
+                    || head == "bool" || head == "float" || head == "double"));
+
+        if (scalar)
+        {
+            std::string type = parse_type();
+            if (type == "void" || is_pointer(type))
+                throw std::runtime_error("'new' expects a value type: use 'new int(value)'");
+
+            std::unique_ptr<Expression> init;
+            if (match(token_type::LPARENT))
+            {
+                if (get(0).get_type() != token_type::RPARENT) init = expression();
+                consume(token_type::RPARENT);
+            }
+
+            return std::make_unique<NewValueExpression>(type, std::move(init));
+        }
+
         int len = chain_len(0);
         if (!len) throw std::runtime_error("Class name expected after 'new'!");
         std::string text = chain_text(0, len);
@@ -1797,8 +1848,10 @@ bool Parser::at_decl()
     int len = chain_len(0);
     if (!len) return false;
     std::string t = chain_text(0, len);
+    int at = len;
+    while (get(at).get_type() == token_type::MULT) ++at;
     return (!resolve_class(t).empty() || !resolve_enum(t).empty() || (len == 1 && is_lib_type(t)))
-        && get(len).get_type() == token_type::WORDS;
+        && get(at).get_type() == token_type::WORDS;
 }
 
 void Parser::parse_top(std::vector<std::unique_ptr<Statement>>& out)

@@ -52,6 +52,14 @@ inline void emit_print(CodegenContext& ctx, llvm::Value* val, bool newline)
             return;
         }
 
+    if (is_pointer(t))
+    {
+        auto printfType = llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy()}, true);
+        auto printfFunc = ctx.module.getOrInsertFunction("printf", printfType);
+        b.CreateCall(printfFunc, {b.CreateGlobalStringPtr(newline ? "%p\n" : "%p"), val});
+        return;
+    }
+
     // list<T> and dict<K,V> have their own printers
     if (emit_container_print(ctx, val, t))
     {

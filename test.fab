@@ -1,8 +1,34 @@
-use strbuf;
+define f(int* n) -> void
+{
+    *n = 100;
+    delete n;
+}
 
 define main() -> int
 {
-    strbuf a = sb_new("");
-    delete a;
+    int num = 42;
+    int* ptr = &num;
+
+    writeln  ptr;       // адресс
+    writeln *ptr;       // 42
+
+    *ptr = 10;
+
+    writeln *ptr;       // 10
+
+    f(&num);            // или ptr, ведь ptr = &num (да же...)
+    writeln num;        // 100
+
+    ptr = null;
+
+    writeln ptr;
+
+    int a = 1;
+    ptr = &a;
+
+    writeln ptr;
+
+    delete ptr;
+
     return 0;
 }

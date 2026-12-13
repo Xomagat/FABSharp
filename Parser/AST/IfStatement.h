@@ -29,11 +29,7 @@ public:
     {
         auto condVal = condition->codegen(context);
 
-        if (!condVal->getType()->isIntegerTy(1))
-        {
-            condVal = context.builder.CreateICmpNE(
-                condVal, llvm::ConstantInt::get(condVal->getType(), 0), "ifcond");
-        }
+        condVal = to_bool(condVal, context.builder);
 
         llvm::Function* function = context.builder.GetInsertBlock()->getParent();
 
@@ -79,11 +75,7 @@ public:
     {
         auto condVal = condition->codegen(context);
 
-        if (!condVal->getType()->isIntegerTy(1))
-        {
-            condVal = context.builder.CreateICmpNE(
-                condVal, llvm::ConstantInt::get(condVal->getType(), 0), "terncond");
-        }
+        condVal = to_bool(condVal, context.builder);
 
         llvm::Function* function = context.builder.GetInsertBlock()->getParent();
 

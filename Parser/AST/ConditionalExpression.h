@@ -30,8 +30,20 @@ public:
         if (op == "&&" || op == "||")
             return codegen_logical(ctx);
 
-        llvm::Value* left = expr1->codegen(ctx);
-        llvm::Value* right = expr2->codegen(ctx);
+        bool left_null  = expr1->is_null_literal();
+        bool right_null = expr2->is_null_literal();
+
+        llvm::Value* left  = left_null  ? nullptr : expr1->codegen(ctx);
+        llvm::Value* right = right_null ? nullptr : expr2->codegen(ctx);
+
+        if (left_null || right_null)
+        {
+            llvm::Value* other = left ? left : right;
+            if (!other || !other->getType()->isPointerTy())
+                throw std::runtime_error("'null' can only be compared with a pointer or an object");
+            auto* nullv = llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(other->getType()));
+            if (left_null) left = nullv; else right = nullv;
+        }
 
         if (left->getType()->isStructTy() || right->getType()->isStructTy())
             throw std::runtime_error("Structs cannot be compared with ==/<: compare fields");

@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 
+#include "AssigementStatement.h"
 #include "Expression.h"
 
 class UnaryExpression : public Expression
@@ -17,8 +18,57 @@ private:
 public:
     explicit UnaryExpression(char op, std::unique_ptr<Expression> expr) : op(op), expr(std::move(expr)) {}
 
+    llvm::Value* checked_ptr(CodegenContext& ctx, std::string& pointee_out) const
+    {
+        llvm::Value* ptr = expr->codegen(ctx);
+        std::string t = type_of(ctx, ptr);
+        if (!is_pointer(t))
+            throw std::runtime_error("Cannot dereference a value of type '" + t + "': it is not a pointer");
+        emit_null_check(ctx, ptr, "Null pointer dereference");
+        pointee_out = pointee(t);
+        if (pointee_out == "void")
+            throw std::runtime_error("Cannot dereference a 'void*' pointer: its pointed-to type is unknown");
+        return ptr;
+    }
+
+    // '*p' is an lvalue: its address is the pointer value itself. A class is
+    // represented by its reference already, so '*p' has no separate storage.
+    llvm::Value* codegen_addr(CodegenContext& ctx, std::string& type_out) const override
+    {
+        if (op != '*') return nullptr;
+
+        std::string pt;
+        llvm::Value* ptr = checked_ptr(ctx, pt);
+        if (is_rc_type(pt)) return nullptr;
+
+        type_out = pt;
+        return ptr;
+    }
+
     llvm::Value* codegen(CodegenContext& ctx) const override
     {
+        if (op == '*')
+        {
+            std::string t;
+            llvm::Value* ptr = checked_ptr(ctx, t);
+            if (is_rc_type(t)) return tag(ctx, ptr, t);
+
+            auto* v = ctx.builder.CreateLoad(type_to_llvm(t, ctx.builder), ptr);
+            v->setVolatile(ctx.volatile_locals);
+            return tag(ctx, v, t);
+        }
+
+        if (op == '&')
+        {
+            std::string t;
+            llvm::Value* addr = expr->codegen_addr(ctx, t);
+            if (!addr)
+                throw std::runtime_error("Cannot take the address of this expression: it has no storage");
+            if (is_rc_type(t))
+                throw std::runtime_error("Cannot take the address of a class reference: class values are already references");
+            return tag(ctx, addr, t + "*");
+        }
+
         llvm::Value* val = expr->codegen(ctx);
 
         switch (op)

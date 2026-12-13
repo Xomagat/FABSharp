@@ -28,6 +28,39 @@ inline int exc_type_id(const std::string& t)
     return ids.try_emplace(t, (int)ids.size() + 1).first->second;
 }
 
+class NewValueExpression : public Expression
+{
+private:
+    std::string type;
+    std::unique_ptr<Expression> init;
+
+public:
+    explicit NewValueExpression(std::string t, std::unique_ptr<Expression> i = nullptr)
+        : type(std::move(t)), init(std::move(i)) {}
+
+    llvm::Value* codegen(CodegenContext& ctx) const override
+    {
+        auto& b = ctx.builder;
+        llvm::Type* t = type_to_llvm(type, b);
+        uint64_t bytes = ctx.module.getDataLayout().getTypeAllocSize(t);
+
+        auto fn = ctx.module.getOrInsertFunction("fab_ptr_new",
+            llvm::FunctionType::get(b.getPtrTy(), {b.getInt64Ty()}, false));
+        llvm::Value* p = b.CreateCall(fn, {b.getInt64(bytes)});
+
+        if (init)
+        {
+            llvm::Value* v = init->codegen_expected(ctx, type);
+            v = coerceToType(v, t, b);
+            b.CreateStore(v, p);
+        }
+
+        return tag(ctx, p, type + "*");
+    }
+
+    std::string to_str() const override { return "new " + type; }
+};
+
 class SizeOfExpression : public Expression
 {
     std::string type_name;

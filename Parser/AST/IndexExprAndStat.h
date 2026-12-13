@@ -178,3 +178,38 @@ public:
         ie->assign(ctx, *value);
     }
 };
+
+// Assignment through any lvalue that can produce an address, e.g. '*ptr = value'.
+class LValueAssignStatement : public Statement
+{
+private:
+    std::unique_ptr<Expression> target, value;
+
+public:
+    LValueAssignStatement(std::unique_ptr<Expression> target, std::unique_ptr<Expression> value)
+        : target(std::move(target)), value(std::move(value)) {}
+
+    void codegen(CodegenContext& ctx) const override
+    {
+        auto& b = ctx.builder;
+        std::string t;
+        llvm::Value* ptr = target->codegen_addr(ctx, t);
+        if (!ptr)
+            throw std::runtime_error("Left side of assignment must be a variable, field, element or dereferenced pointer!");
+
+        llvm::Type* lt = type_to_llvm(t, b);
+        llvm::Value* v = value->is_null_literal()
+            ? llvm::Constant::getNullValue(lt)
+            : value->codegen_expected(ctx, t);
+        if (!value->is_null_literal())
+        {
+            check_enum_assign(ctx, v, t);
+            check_class_assign(ctx, v, t);
+        }
+        v = coerceToType(v, lt, b);
+
+        if (is_rc_type(t)) { emit_store_ref(ctx, ptr, v); return; }
+        raii_release_expr(ctx, *value);
+        b.CreateStore(v, ptr);
+    }
+};

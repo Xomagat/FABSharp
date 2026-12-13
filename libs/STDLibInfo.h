@@ -119,6 +119,17 @@ inline const StdlibFunctionInfo* find_lib_method(const std::string& type, const 
     return nullptr;
 }
 
+inline bool is_pointer(const std::string& t)
+{
+    return !t.empty() && t.back() == '*';
+}
+
+inline std::string pointee(const std::string& t)
+{
+    if (!is_pointer(t)) return "";
+    return t.substr(0, t.size() - 1);
+}
+
 inline bool is_unsigned(const std::string& t)
 {
     return t == "unint" || t == "unshort" || t == "unlong" || t == "unchar";
