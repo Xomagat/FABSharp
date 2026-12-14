@@ -1,34 +1,29 @@
-define f(int* n) -> void
-{
-    *n = 100;
-    delete n;
-}
+﻿use gui;
 
 define main() -> int
 {
-    int num = 42;
-    int* ptr = &num;
+    gui::Window main = new gui::Window();
 
-    writeln  ptr;       // адресс
-    writeln *ptr;       // 42
+    main.set_size(400, 400);
+    main.set_position(center_x, center_y);
+    main.set_title("HelloWorld");
+    main.show();
 
-    *ptr = 10;
+    gui::Label text = new gui::Label();
+    text.set_position(50, 50);
+    text.set_text("Hello, World!");
 
-    writeln *ptr;       // 10
+    while (true)
+    {
+        main.poll();
+        if main.is_closed()
+        {
+            writeln "CLOSE!";
+            break;
+        }
+    }
 
-    f(&num);            // или ptr, ведь ptr = &num (да же...)
-    writeln num;        // 100
-
-    ptr = null;
-
-    writeln ptr;
-
-    int a = 1;
-    ptr = &a;
-
-    writeln ptr;
-
-    delete ptr;
-
+    delete text;
+    delete main;
     return 0;
 }

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.31.11)
+﻿cmake_minimum_required(VERSION 3.31.11)
 project(fab)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -127,6 +127,7 @@ add_library(fabstd STATIC
         lib/libs/convert.cpp
         lib/libs/json.cpp
         lib/libs/net.cpp
+        lib/libs/gui.cpp
 )
 
 if (MSVC)

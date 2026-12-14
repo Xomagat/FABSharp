@@ -416,7 +416,7 @@ std::string Parser::parse_type()
         std::string named;
         if (std::string cls = resolve_class(text); !cls.empty()) named = cls;
         else if (std::string en = resolve_enum(text); !en.empty()) named = en;
-        else if (len == 1 && is_lib_type(text)) named = text;
+        else if (is_lib_type(text)) named = text;
 
         if (!named.empty())
         {
@@ -1265,7 +1265,7 @@ std::unique_ptr<Expression> Parser::primary_impl()
 
         if (get(len).get_type() == token_type::LPARENT)
         {
-            if (len == 1 && is_lib_type(text) && !lib_types.at(text).ctor.empty())
+            if (is_lib_type(text) && !lib_types.at(text).ctor.empty())
             {
                 pos += len;
                 return lib_ctor_call(text);
@@ -1423,13 +1423,13 @@ std::unique_ptr<Expression> Parser::primary_impl()
         int len = chain_len(0);
         if (!len) throw std::runtime_error("Class name expected after 'new'!");
         std::string text = chain_text(0, len);
-        std::string cls = resolve_class(text);
-        if (cls.empty() && len == 1 && is_lib_type(text))
+        if (is_lib_type(text) && !lib_types.at(text).ctor.empty())
         {
             pos += len;
             return lib_ctor_call(text);
         }
 
+        std::string cls = resolve_class(text);
         pos += len;
 
         consume(token_type::LPARENT);
@@ -1669,6 +1669,15 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
             if (!t.parent.empty() && !lib_types.contains(t.parent))
                 throw std::runtime_error("Manifest: unknown parent '" + t.parent + "' of " + t.name);
 
+            // register namespace prefix for names like gui::Window
+            if (auto p = t.name.rfind("::"); p != std::string::npos)
+            {
+                for (size_t i = 0; i + 1 < p; ++i)
+                    if (t.name[i] == ':' && t.name[i + 1] == ':')
+                        namespace_names.insert(t.name.substr(0, i));
+                namespace_names.insert(t.name.substr(0, p));
+            }
+
             lib_types[t.name] = t;
             continue;
         }
@@ -1693,7 +1702,18 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
                 arg.resize(eq);
                 if (def.empty()) throw std::runtime_error("Manifest: empty default in " + fab_name);
             }
-            if (auto c = arg.find(':'); c != std::string::npos)
+            // Named argument syntax is "type:name", but ':' is also used by
+            // namespaced lib types ("gui::Window"). Skip "::" pairs.
+            size_t c = std::string::npos;
+            for (size_t i = 0; i < arg.size(); ++i)
+            {
+                if (arg[i] != ':') continue;
+                if (i + 1 < arg.size() && arg[i + 1] == ':') { ++i; continue; }
+                if (i > 0 && arg[i - 1] == ':') continue;
+                c = i;
+                break;
+            }
+            if (c != std::string::npos)
             {
                 nm = arg.substr(c + 1);
                 arg.resize(c);
@@ -1746,9 +1766,30 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
         if (type == "list<T>")   type = "list";
         if (type == "dict<K,V>") type = "dict";
 
+        // Resolve a short receiver type like "Window" to a namespaced lib type "gui::Window".
+        auto resolve_lib_type_name = [](const std::string& t) -> std::string {
+            if (is_lib_type(t)) return t;
+            for (const auto& [k, v] : lib_types)
+            {
+                auto p = k.rfind("::");
+                if (p != std::string::npos && k.substr(p + 2) == t) return k;
+            }
+            return "";
+        };
+
+        std::string arg0_resolved = args.empty() ? "" : resolve_lib_type_name(args[0]);
+        if (!is_known_type(type))
+        {
+            std::string r = resolve_lib_type_name(type);
+            if (!r.empty()) { type = r; recv = r; }
+        }
         if (!is_known_type(type))
             throw std::runtime_error("Manifest: unknown receiver type '" + type + "' in " + fab_name);
-        if (args.empty() || args[0] != recv)
+        if (args.empty())
+            throw std::runtime_error("Manifest: method " + fab_name + " must have a receiver argument");
+
+        bool recv_ok = (args[0] == recv) || (args[0] == type) || (!arg0_resolved.empty() && arg0_resolved == type);
+        if (!recv_ok)
             throw std::runtime_error("Manifest: first argument of " + fab_name + " must be '" + recv + "'");
 
         std::vector<std::string> tail(args.begin() + 1, args.end());
@@ -1850,7 +1891,7 @@ bool Parser::at_decl()
     std::string t = chain_text(0, len);
     int at = len;
     while (get(at).get_type() == token_type::MULT) ++at;
-    return (!resolve_class(t).empty() || !resolve_enum(t).empty() || (len == 1 && is_lib_type(t)))
+    return (!resolve_class(t).empty() || !resolve_enum(t).empty() || is_lib_type(t))
         && get(at).get_type() == token_type::WORDS;
 }
 

@@ -1,8 +1,9 @@
-#include <cstring>
+﻿#include <cstring>
 #include <iostream>
 #include <vector>
 #include <string>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <filesystem>
@@ -101,6 +102,41 @@ struct CliOptions
     bool verbose      = false;
     CompileOptions co;
 };
+
+#ifdef _WIN32
+// Win32 GUI functions live in user32.lib (Windows SDK). Find it at compile time
+// so the compiler works both from a plain shell and from a VS developer prompt.
+static std::string find_windows_sdk_lib_dir()
+{
+    namespace fs = std::filesystem;
+    fs::path best;
+
+    auto consider = [&](const fs::path& root) {
+        std::error_code ec;
+        if (!fs::is_directory(root, ec)) return;
+        for (auto& e : fs::directory_iterator(root, ec)) {
+            if (!e.is_directory(ec)) continue;
+            fs::path p = e.path() / "um" / "x64";
+            if (fs::exists(p / "user32.lib", ec) &&
+                (best.empty() || e.path().filename() > best.parent_path().parent_path().filename()))
+                best = p;
+        }
+    };
+
+    consider("C:/Program Files (x86)/Windows Kits/10/Lib");
+    consider("C:/Program Files/Windows Kits/10/Lib");
+
+    if (const char* env_lib = std::getenv("LIB")) {
+        std::istringstream iss(env_lib);
+        std::string part;
+        while (std::getline(iss, part, ';')) {
+            fs::path p(part);
+            if (!part.empty() && fs::exists(p / "user32.lib")) return p.string();
+        }
+    }
+    return best.string();
+}
+#endif
 
 void info()
 {
@@ -292,9 +328,17 @@ int main(int argc, char** argv)
             "/entry:mainCRTStartup",
             "/LIBPATH:" + (tl / "libs").string(),
             "libmingw32.a", "libmingwex.a", "libmsvcrt.a", "libkernel32.a", "libgcc.a",
-            "/LIBPATH:" + (exe / "lib").string(),
-            "fabstd.lib",
         };
+        std::string sdk_lib = find_windows_sdk_lib_dir();
+        if (!sdk_lib.empty()) {
+            link_args.push_back("/LIBPATH:" + sdk_lib);
+            link_args.push_back("user32.lib");
+        } else {
+            // Fallback for toolchains that bundle a MinGW import library.
+            link_args.push_back("libuser32.a");
+        }
+        link_args.push_back("/LIBPATH:" + (exe / "lib").string());
+        link_args.push_back("fabstd.lib");
 #endif
 
         if (o.verbose)

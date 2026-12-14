@@ -1,0 +1,27 @@
+﻿# GUI v0.1
+# Created on 14.12.26
+# Last update 14.12.26
+
+class gui::Window free fab_window_free new window_new
+class gui::Label  free fab_label_free  new label_new
+
+const center_x int -1
+const center_y int -1
+
+# Constructors (new gui::Window() / new gui::Label())
+window_new fab_window_new gui::Window :
+label_new  fab_label_new  gui::Label  :
+
+Window.set_size     fab_window_set_size     void : gui::Window, int, int
+Window.set_position fab_window_set_position void : gui::Window, int, int
+Window.is_closed    fab_window_is_closed    bool : gui::Window
+Window.set_title    fab_window_set_title    void : gui::Window, string
+Window.set_icon     fab_window_set_icon     void : gui::Window, string
+Window.set_width    fab_window_set_width    void : gui::Window, int
+Window.set_height   fab_window_set_height   void : gui::Window, int
+Window.show         fab_window_show         void : gui::Window
+Window.poll         fab_window_poll         void : gui::Window
+
+Label.set_position  fab_label_set_position  void : gui::Label, int, int
+Label.set_text      fab_label_set_text      void : gui::Label, string
+Label.attach        fab_label_attach        void : gui::Label, gui::Window
