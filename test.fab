@@ -2,6 +2,8 @@
 
 use namespace gui;
 
+no_console(true);
+
 define main() -> int
 {
     Window main = new gui::Window();

@@ -1,4 +1,4 @@
-//
+﻿//
 // Created by Xomagat on 07.08.2026.
 //
 
@@ -69,6 +69,8 @@ private:
 
     std::vector<std::string> ns_stack;
     std::vector<std::string> usings;
+
+    bool no_console = false;
 
     std::string cur_ns() const;
     std::string qualify(const std::string& n) const;
@@ -142,6 +144,7 @@ public:
            std::filesystem::path exe_dir);
 
     std::vector<std::unique_ptr<Statement>> parse();
+    bool wants_no_console() const { return no_console; }
 };
 
 #endif // FABSHARP_PARSER_H

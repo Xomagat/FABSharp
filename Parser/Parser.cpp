@@ -1996,6 +1996,25 @@ void Parser::parse_top(std::vector<std::unique_ptr<Statement>>& out)
 
 void Parser::parse_top_impl(std::vector<std::unique_ptr<Statement>>& out)
 {
+    // compile-time GUI directive: no_console(true/false); or gui::no_console(...);
+    if ((get(0).get_type() == token_type::WORDS && get(0).get_text() == "no_console" && get(1).get_type() == token_type::LPARENT)
+        || (get(0).get_type() == token_type::WORDS && get(0).get_text() == "gui"
+            && get(1).get_type() == token_type::SCOPE && get(2).get_type() == token_type::WORDS && get(2).get_text() == "no_console"
+            && get(3).get_type() == token_type::LPARENT))
+    {
+        int name_len = (get(0).get_text() == "no_console") ? 1 : 3;
+        pos += name_len;
+        consume(token_type::LPARENT);
+        bool val;
+        if (match(token_type::TRUEVAL)) val = true;
+        else if (match(token_type::FALSEVAL)) val = false;
+        else throw std::runtime_error("no_console(...) expects true or false");
+        consume(token_type::RPARENT);
+        if (!match(token_type::SEMI)) throw std::runtime_error("You miss the ;");
+        no_console = val;
+        return;
+    }
+
     if (match(token_type::NAMESPACE)) { parse_namespace(out); return; }
 
     bool is_static = match(token_type::STATIC);

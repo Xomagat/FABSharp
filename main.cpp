@@ -100,6 +100,7 @@ struct CliOptions
     bool run          = false;
     bool keep_obj     = false;
     bool verbose      = false;
+    bool gui_subsystem = false;
     CompileOptions co;
 };
 
@@ -242,7 +243,9 @@ int main(int argc, char** argv)
         if (o.verbose) std::cout << "[fab] lexing + parsing " << in_path << "\n";
         int fid = add_source(in_path.string(), input);
         auto tokens = Lexer(input, fid).tokenize();
-        auto statements = Parser(tokens, in_path.parent_path(), get_executable_dir()).parse();
+        Parser parser(tokens, in_path.parent_path(), get_executable_dir());
+        auto statements = parser.parse();
+        o.gui_subsystem = o.gui_subsystem || parser.wants_no_console();
         if (!g_diags.empty()) { print_all_diags(); return 1; }
 
         if (o.check_only)
@@ -324,7 +327,7 @@ int main(int argc, char** argv)
             objFile,
             (tl / "crt" / "crtend.o").string(),
             "/out:" + exeFile,
-            "/subsystem:console",
+            o.gui_subsystem ? "/subsystem:windows" : "/subsystem:console",
             "/entry:mainCRTStartup",
             "/LIBPATH:" + (tl / "libs").string(),
             "libmingw32.a", "libmingwex.a", "libmsvcrt.a", "libkernel32.a", "libgcc.a",
