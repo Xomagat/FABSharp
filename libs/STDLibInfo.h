@@ -68,6 +68,27 @@ struct LibTypeInfo
 inline std::unordered_map<std::string, LibTypeInfo> lib_types;
 inline std::unordered_map<std::string, std::string> class_parent;
 
+struct LibPropInfo
+{
+    std::string type;
+    std::string getter; // (recv) -> type
+    std::string setter; // (recv, value) -> void
+};
+inline std::unordered_map<std::string, LibPropInfo> lib_props; // key: Type::prop
+
+inline const LibPropInfo* find_lib_prop(std::string type, const std::string& name)
+{
+    for (;;)
+    {
+        auto it = lib_props.find(type + "::" + name);
+        if (it != lib_props.end()) return &it->second;
+        auto lt = lib_types.find(type);
+        if (lt == lib_types.end() || lt->second.parent.empty()) break;
+        type = lt->second.parent;
+    }
+    return nullptr;
+}
+
 inline int class_distance(std::string from, const std::string& to)
 {
     if (from == to) return 0;

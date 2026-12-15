@@ -1,4 +1,4 @@
-//
+﻿//
 // Created by Xomagat on 13.10.2026.
 //
 
@@ -410,10 +410,15 @@ class FieldExpression : public Expression
 public:
     FieldExpression(std::unique_ptr<Expression> t, std::string n) : target(std::move(t)), name(std::move(n)) {}
 
+    const Expression& target_expr() const { return *target; }
+    const std::string& field_name() const { return name; }
+
     llvm::Value* codegen_ptr(CodegenContext& ctx, std::string& ftype, bool* in_struct = nullptr) const
     {
         std::string cls;
         llvm::Value* obj = emit_base(ctx, *target, cls);
+        if (is_lib_type(cls))
+            throw std::runtime_error("Type '" + cls + "' property '" + name + "' has no address");
         if (!is_class(cls)) throw std::runtime_error("Type '" + cls + "' has no fields!");
         if (in_struct) *in_struct = is_struct(cls);
         return emit_field_ptr(ctx, obj, cls, name, ftype, is_struct(cls));
@@ -426,9 +431,25 @@ public:
 
     llvm::Value* codegen(CodegenContext& ctx) const override
     {
+        std::string cls;
+        llvm::Value* obj = emit_base(ctx, *target, cls);
+        if (is_lib_type(cls))
+        {
+            auto* p = find_lib_prop(cls, name);
+            if (!p) throw std::runtime_error("Type '" + cls + "' has no property '" + name + "'");
+            if (p->getter.empty()) throw std::runtime_error("Property '" + cls + "." + name + "' is write-only");
+            auto& b = ctx.builder;
+            llvm::Type* rt = type_to_llvm(p->type, b);
+            auto fn = ctx.module.getOrInsertFunction(p->getter,
+                llvm::FunctionType::get(rt, {b.getPtrTy()}, false));
+            llvm::Value* r = b.CreateCall(fn, {obj});
+            ctx.value_types[r] = p->type;
+            return r;
+        }
+        if (!is_class(cls)) throw std::runtime_error("Type '" + cls + "' has no fields!");
         std::string ft;
-        llvm::Value* p = codegen_ptr(ctx, ft);
-        llvm::Value* v = ctx.builder.CreateLoad(type_to_llvm(ft, ctx.builder), p);
+        llvm::Value* ptr = emit_field_ptr(ctx, obj, cls, name, ft, is_struct(cls));
+        llvm::Value* v = ctx.builder.CreateLoad(type_to_llvm(ft, ctx.builder), ptr);
         ctx.value_types[v] = ft;
         return v;
     }
@@ -447,6 +468,28 @@ public:
     void codegen(CodegenContext& ctx) const override
     {
         auto* fe = dynamic_cast<const FieldExpression*>(target.get());
+
+        // Lib type property setter: main.title = "..." 
+        {
+            std::string cls;
+            llvm::Value* obj = emit_base(ctx, fe->target_expr(), cls);
+            if (is_lib_type(cls))
+            {
+                auto* p = find_lib_prop(cls, fe->field_name());
+                if (!p) throw std::runtime_error("Type '" + cls + "' has no property '" + fe->field_name() + "'");
+                if (p->setter.empty()) throw std::runtime_error("Property '" + cls + "." + fe->field_name() + "' is read-only");
+                auto& b = ctx.builder;
+                llvm::Type* vt = type_to_llvm(p->type, b);
+                llvm::Value* v = value->is_null_literal() ? llvm::Constant::getNullValue(vt)
+                                                          : value->codegen_expected(ctx, p->type);
+                v = coerceToType(v, vt, b);
+                auto fn = ctx.module.getOrInsertFunction(p->setter,
+                    llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy(), vt}, false));
+                b.CreateCall(fn, {obj, v});
+                return;
+            }
+        }
+
         std::string ft;
         bool in_struct = false;
         llvm::Value* ptr = fe->codegen_ptr(ctx, ft, &in_struct);

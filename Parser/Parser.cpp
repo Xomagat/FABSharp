@@ -1684,6 +1684,31 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
             }
             continue;
         }
+        if (head == "prop")
+        {
+            std::string pname, ptype, getter, setter = "-";
+            iss >> pname >> ptype >> getter >> setter;
+            if (pname.empty() || ptype.empty() || getter.empty())
+                throw std::runtime_error("Manifest: bad prop line (expected: prop Type.name type getter setter|-)");
+            auto dot = pname.find('.');
+            if (dot == std::string::npos)
+                throw std::runtime_error("Manifest: prop '" + pname + "' must be Type.name");
+            std::string owner = pname.substr(0, dot);
+            std::string prop  = pname.substr(dot + 1);
+            // qualify owner: Window -> gui::Window (inside manifest namespace)
+            std::string qowner = qualify_manifest_name(owner);
+            // if owner was already fully qualified, qualify_manifest_name left it; also try resolve
+            if (!is_lib_type(qowner) && is_lib_type(owner)) qowner = owner;
+            auto isPrim = (ptype=="int"||ptype=="float"||ptype=="double"||ptype=="bool"||ptype=="string"||ptype=="void"||ptype=="char"||ptype=="int64"||ptype=="int32"||ptype=="int16"||ptype=="int8"||ptype=="uint"||ptype=="uint64"||ptype=="uint32"||ptype=="uint16"||ptype=="uint8"||ptype=="long"||ptype=="short"||ptype=="byte"||ptype=="real"||ptype=="number");
+            if (!isPrim) ptype = qualify_manifest_name(ptype);
+            lib_props[qowner + "::" + prop] = LibPropInfo{
+                ptype,
+                getter == "-" ? "" : getter,
+                setter == "-" ? "" : setter
+            };
+            continue;
+        }
+
         if (head == "class")
         {
             LibTypeInfo t;

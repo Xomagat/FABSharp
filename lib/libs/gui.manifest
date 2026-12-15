@@ -11,27 +11,143 @@ class gui::Button free fab_button_free new button_new
 const center_x int -1
 const center_y int -1
 
-# Constructors (new gui::Window() / new gui::Label() / new gui::Button())
+# Constructors
 window_new fab_window_new gui::Window :
 label_new  fab_label_new  gui::Label  :
 button_new fab_button_new gui::Button :
 
-Window.set_size     fab_window_set_size     void : gui::Window, int, int
-Window.set_position fab_window_set_position void : gui::Window, int, int
-Window.is_closed    fab_window_is_closed    bool : gui::Window
-Window.set_title    fab_window_set_title    void : gui::Window, string
-Window.set_icon     fab_window_set_icon     void : gui::Window, string
-Window.set_width    fab_window_set_width    void : gui::Window, int
-Window.set_height   fab_window_set_height   void : gui::Window, int
-Window.show         fab_window_show         void : gui::Window
-Window.poll         fab_window_poll         void : gui::Window
+# Properties (field-like access)
+prop Window.title   string fab_window_get_title   fab_window_set_title
+prop Window.width   int    fab_window_get_width   fab_window_set_width
+prop Window.height  int    fab_window_get_height  fab_window_set_height
+prop Window.x       int    fab_window_get_x       fab_window_set_x
+prop Window.y       int    fab_window_get_y       fab_window_set_y
+prop Window.closed  bool   fab_window_is_closed   -
+prop Window.visible bool   fab_window_get_visible fab_window_set_visible
+prop Window.enabled bool   fab_window_get_enabled fab_window_set_enabled
+prop Window.topmost bool   fab_window_get_topmost fab_window_set_topmost
+prop Window.icon    string fab_window_get_icon    fab_window_set_icon
 
-Label.set_position  fab_label_set_position  void : gui::Label, int, int
-Label.set_text      fab_label_set_text      void : gui::Label, string
-Label.attach        fab_label_attach        void : gui::Label, gui::Window
+prop Label.text    string fab_label_get_text    fab_label_set_text
+prop Label.x       int    fab_label_get_x       fab_label_set_x
+prop Label.y       int    fab_label_get_y       fab_label_set_y
+prop Label.width   int    fab_label_get_width   fab_label_set_width
+prop Label.height  int    fab_label_get_height  fab_label_set_height
+prop Label.visible bool   fab_label_get_visible fab_label_set_visible
+prop Label.enabled bool   fab_label_get_enabled fab_label_set_enabled
 
-Button.set_position fab_button_set_position void : gui::Button, int, int
-Button.set_size     fab_button_set_size     void : gui::Button, int, int
-Button.set_text     fab_button_set_text     void : gui::Button, string
-Button.attach       fab_button_attach       void : gui::Button, gui::Window
-Button.is_clicked   fab_button_is_clicked   bool : gui::Button
+prop Button.text    string fab_button_get_text    fab_button_set_text
+prop Button.x       int    fab_button_get_x       fab_button_set_x
+prop Button.y       int    fab_button_get_y       fab_button_set_y
+prop Button.width   int    fab_button_get_width   fab_button_set_width
+prop Button.height  int    fab_button_get_height  fab_button_set_height
+prop Button.clicked bool   fab_button_is_clicked  -
+prop Button.visible bool   fab_button_get_visible fab_button_set_visible
+prop Button.enabled bool   fab_button_get_enabled fab_button_set_enabled
+
+# Window methods
+Window.set_size       fab_window_set_size       void : gui::Window, int, int
+Window.set_position   fab_window_set_position   void : gui::Window, int, int
+Window.set_size_pos   fab_window_set_size_pos   void : gui::Window, int, int, int, int
+Window.set_bounds     fab_window_set_bounds     void : gui::Window, int, int, int, int
+Window.resize         fab_window_resize         void : gui::Window, int, int
+Window.move           fab_window_move           void : gui::Window, int, int
+Window.get_width      fab_window_get_width      int  : gui::Window
+Window.get_height     fab_window_get_height     int  : gui::Window
+Window.get_x          fab_window_get_x          int  : gui::Window
+Window.get_y          fab_window_get_y          int  : gui::Window
+Window.get_title      fab_window_get_title      string : gui::Window
+Window.get_icon       fab_window_get_icon       string : gui::Window
+Window.is_closed      fab_window_is_closed      bool : gui::Window
+Window.is_open        fab_window_is_open        bool : gui::Window
+Window.is_visible     fab_window_is_visible     bool : gui::Window
+Window.is_enabled     fab_window_is_enabled     bool : gui::Window
+Window.is_topmost     fab_window_is_topmost     bool : gui::Window
+Window.is_minimized   fab_window_is_minimized   bool : gui::Window
+Window.is_maximized   fab_window_is_maximized   bool : gui::Window
+Window.set_title      fab_window_set_title      void : gui::Window, string
+Window.set_icon       fab_window_set_icon       void : gui::Window, string
+Window.set_width      fab_window_set_width      void : gui::Window, int
+Window.set_height     fab_window_set_height     void : gui::Window, int
+Window.set_x          fab_window_set_x          void : gui::Window, int
+Window.set_y          fab_window_set_y          void : gui::Window, int
+Window.set_visible    fab_window_set_visible    void : gui::Window, bool
+Window.set_enabled    fab_window_set_enabled    void : gui::Window, bool
+Window.set_topmost    fab_window_set_topmost    void : gui::Window, bool
+Window.show           fab_window_show           void : gui::Window
+Window.hide           fab_window_hide           void : gui::Window
+Window.minimize       fab_window_minimize       void : gui::Window
+Window.maximize       fab_window_maximize       void : gui::Window
+Window.restore        fab_window_restore        void : gui::Window
+Window.center         fab_window_center         void : gui::Window
+Window.focus          fab_window_focus          void : gui::Window
+Window.bring_to_front fab_window_bring_to_front void : gui::Window
+Window.send_to_back   fab_window_send_to_back   void : gui::Window
+Window.redraw         fab_window_redraw         void : gui::Window
+Window.update         fab_window_update         void : gui::Window
+Window.toggle_visible fab_window_toggle_visible void : gui::Window
+Window.toggle_topmost fab_window_toggle_topmost void : gui::Window
+Window.enable         fab_window_enable         void : gui::Window
+Window.disable        fab_window_disable        void : gui::Window
+Window.close          fab_window_close          void : gui::Window
+Window.poll           fab_window_poll           void : gui::Window
+
+# Label methods
+Label.attach         fab_label_attach         void : gui::Label, gui::Window
+Label.set_position   fab_label_set_position   void : gui::Label, int, int
+Label.set_size       fab_label_set_size       void : gui::Label, int, int
+Label.set_bounds     fab_label_set_bounds     void : gui::Label, int, int, int, int
+Label.move           fab_label_move           void : gui::Label, int, int
+Label.resize         fab_label_resize         void : gui::Label, int, int
+Label.set_text       fab_label_set_text       void : gui::Label, string
+Label.get_text       fab_label_get_text       string : gui::Label
+Label.clear          fab_label_clear          void : gui::Label
+Label.set_x          fab_label_set_x          void : gui::Label, int
+Label.set_y          fab_label_set_y          void : gui::Label, int
+Label.get_x          fab_label_get_x          int  : gui::Label
+Label.get_y          fab_label_get_y          int  : gui::Label
+Label.set_width      fab_label_set_width      void : gui::Label, int
+Label.set_height     fab_label_set_height     void : gui::Label, int
+Label.get_width      fab_label_get_width      int  : gui::Label
+Label.get_height     fab_label_get_height     int  : gui::Label
+Label.show           fab_label_show           void : gui::Label
+Label.hide           fab_label_hide           void : gui::Label
+Label.set_visible    fab_label_set_visible    void : gui::Label, bool
+Label.set_enabled    fab_label_set_enabled    void : gui::Label, bool
+Label.is_visible     fab_label_is_visible     bool : gui::Label
+Label.is_enabled     fab_label_is_enabled     bool : gui::Label
+Label.toggle_visible fab_label_toggle_visible void : gui::Label
+Label.enable         fab_label_enable         void : gui::Label
+Label.disable        fab_label_disable        void : gui::Label
+
+# Button methods
+Button.attach         fab_button_attach         void : gui::Button, gui::Window
+Button.set_position   fab_button_set_position   void : gui::Button, int, int
+Button.set_size       fab_button_set_size       void : gui::Button, int, int
+Button.set_bounds     fab_button_set_bounds     void : gui::Button, int, int, int, int
+Button.move           fab_button_move           void : gui::Button, int, int
+Button.resize         fab_button_resize         void : gui::Button, int, int
+Button.set_text       fab_button_set_text       void : gui::Button, string
+Button.get_text       fab_button_get_text       string : gui::Button
+Button.set_x          fab_button_set_x          void : gui::Button, int
+Button.set_y          fab_button_set_y          void : gui::Button, int
+Button.get_x          fab_button_get_x          int  : gui::Button
+Button.get_y          fab_button_get_y          int  : gui::Button
+Button.set_width      fab_button_set_width      void : gui::Button, int
+Button.set_height     fab_button_set_height     void : gui::Button, int
+Button.get_width      fab_button_get_width      int  : gui::Button
+Button.get_height     fab_button_get_height     int  : gui::Button
+Button.show           fab_button_show           void : gui::Button
+Button.hide           fab_button_hide           void : gui::Button
+Button.set_visible    fab_button_set_visible    void : gui::Button, bool
+Button.is_visible     fab_button_is_visible     bool : gui::Button
+Button.set_enabled    fab_button_set_enabled    void : gui::Button, bool
+Button.is_enabled     fab_button_is_enabled     bool : gui::Button
+Button.enable         fab_button_enable         void : gui::Button
+Button.disable        fab_button_disable        void : gui::Button
+Button.toggle_visible fab_button_toggle_visible void : gui::Button
+Button.toggle_enabled fab_button_toggle_enabled void : gui::Button
+Button.is_clicked     fab_button_is_clicked     bool : gui::Button
+Button.is_pressed     fab_button_is_pressed     bool : gui::Button
+Button.click          fab_button_click          void : gui::Button
+Button.focus          fab_button_focus          void : gui::Button

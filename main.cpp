@@ -87,7 +87,7 @@ static int run_process(const std::vector<std::string>& args)
 }
 
 // App Settings
-#define VERSION "0.5"
+#define VERSION "0.6"
 
 struct CliOptions
 {
@@ -319,6 +319,7 @@ int main(int argc, char** argv)
         link_args.push_back((glib / "crtn.o").string());
         link_args.push_back("-o");
         link_args.push_back(exeFile);
+        // GUI backend on Linux uses X11 via dlopen(), so no extra link lib needed.
 #else
         link_args = {
             (tl / "lld-link.exe").string(),
