@@ -1,8 +1,10 @@
 ﻿use gui;
 
+use namespace gui;
+
 define main() -> int
 {
-    gui::Window main = new gui::Window();
+    Window main = new gui::Window();
 
     main.set_size(400, 400);
     main.set_position(center_x, center_y);

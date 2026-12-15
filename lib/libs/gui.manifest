@@ -1,6 +1,8 @@
 ﻿# GUI v0.1
 # Created on 14.12.26
-# Last update 14.12.26
+# Last update 15.12.26
+
+namespace gui
 
 class gui::Window free fab_window_free new window_new
 class gui::Label  free fab_label_free  new label_new

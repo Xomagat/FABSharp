@@ -416,6 +416,7 @@ std::string Parser::parse_type()
         std::string named;
         if (std::string cls = resolve_class(text); !cls.empty()) named = cls;
         else if (std::string en = resolve_enum(text); !en.empty()) named = en;
+        else if (std::string lt = resolve_lib_type(text); !lt.empty()) named = lt;
         else if (is_lib_type(text)) named = text;
 
         if (!named.empty())
@@ -1265,10 +1266,14 @@ std::unique_ptr<Expression> Parser::primary_impl()
 
         if (get(len).get_type() == token_type::LPARENT)
         {
-            if (is_lib_type(text) && !lib_types.at(text).ctor.empty())
             {
-                pos += len;
-                return lib_ctor_call(text);
+                std::string lt = resolve_lib_type(text);
+                if (lt.empty() && is_lib_type(text)) lt = text;
+                if (!lt.empty() && !lib_types.at(lt).ctor.empty())
+                {
+                    pos += len;
+                    return lib_ctor_call(lt);
+                }
             }
 
             if (len == 1 && text == "size_of")
@@ -1423,10 +1428,14 @@ std::unique_ptr<Expression> Parser::primary_impl()
         int len = chain_len(0);
         if (!len) throw std::runtime_error("Class name expected after 'new'!");
         std::string text = chain_text(0, len);
-        if (is_lib_type(text) && !lib_types.at(text).ctor.empty())
         {
-            pos += len;
-            return lib_ctor_call(text);
+            std::string lt = resolve_lib_type(text);
+            if (lt.empty() && is_lib_type(text)) lt = text;
+            if (!lt.empty() && !lib_types.at(lt).ctor.empty())
+            {
+                pos += len;
+                return lib_ctor_call(lt);
+            }
         }
 
         std::string cls = resolve_class(text);
@@ -1587,6 +1596,20 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
         throw std::runtime_error("Library '" + path.string() + "' not found!");
 
     std::string line;
+    std::string manifest_ns;
+
+    auto qualify_manifest_name = [&](const std::string& name) -> std::string {
+        if (name.empty() || name.find("::") != std::string::npos || manifest_ns.empty())
+            return name;
+        return manifest_ns + "::" + name;
+    };
+    auto register_manifest_ns = [&](const std::string& ns) {
+        if (ns.empty()) return;
+        for (size_t i = 0; i < ns.size(); ++i)
+            if (i + 1 < ns.size() && ns[i] == ':' && ns[i + 1] == ':')
+                namespace_names.insert(ns.substr(0, i));
+        namespace_names.insert(ns);
+    };
 
     while (std::getline(file, line))
     {
@@ -1602,18 +1625,30 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
         std::string head;
         if (!(iss >> head) || head.empty()) continue;
 
+        if (head == "namespace")
+        {
+            std::string ns;
+            iss >> ns;
+            if (ns.empty())
+                throw std::runtime_error("Manifest: namespace has no name");
+            manifest_ns = ns;
+            register_manifest_ns(manifest_ns);
+            continue;
+        }
+
         if (head == "getter")
         {
             std::string name, symbol, type;
             iss >> name >> symbol >> type;
             if (name.empty() || symbol.empty() || type.empty())
                 throw std::runtime_error("Manifest: bad getter line");
-            if (stdlib_vars.contains(name))
-                throw std::runtime_error("Manifest: duplicate variable " + name);
+            std::string qname = qualify_manifest_name(name);
+            if (stdlib_vars.contains(qname))
+                throw std::runtime_error("Manifest: duplicate variable " + qname);
 
             StdlibVarInfo v{symbol, type, "", false};
             v.is_getter = true;
-            stdlib_vars[name] = v;
+            stdlib_vars[qname] = v;
             continue;
         }
 
@@ -1622,9 +1657,10 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
             bool is_const = (head == "const");
             std::string name;
             iss >> name;
+            std::string qname = qualify_manifest_name(name);
 
-            if (stdlib_vars.contains(name))
-                throw std::runtime_error("Manifest: duplicate variable " + name);
+            if (stdlib_vars.contains(qname))
+                throw std::runtime_error("Manifest: duplicate variable " + qname);
 
             if (is_const)
             {
@@ -1654,18 +1690,30 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
             iss >> t.name;
             if (t.name.empty())
                 throw std::runtime_error("Manifest: class has no name");
+            t.name = qualify_manifest_name(t.name);
 
             std::string tok;
             while (iss >> tok)
             {
-                if (tok == ":")         iss >> t.parent;
+                if (tok == ":")         { iss >> t.parent; t.parent = qualify_manifest_name(t.parent); }
                 else if (tok == "free") iss >> t.free_symbol;
-                else if (tok == "new")  iss >> t.ctor;
+                else if (tok == "new")  { iss >> t.ctor; t.ctor = qualify_manifest_name(t.ctor); }
                 else throw std::runtime_error("Manifest: unexpected '" + tok + "' in class " + t.name);
             }
 
             if (lib_types.contains(t.name) || class_names.contains(t.name))
                 throw std::runtime_error("Manifest: type " + t.name + " already exists");
+            if (!t.parent.empty() && !lib_types.contains(t.parent))
+            {
+                // allow parent to be declared later? no, keep existing behavior but try resolve
+                std::string rp;
+                for (auto& [k, v] : lib_types)
+                {
+                    auto p = k.rfind("::");
+                    if ((p != std::string::npos && k.substr(p + 2) == t.parent) || k == t.parent) { rp = k; break; }
+                }
+                if (!rp.empty()) t.parent = rp;
+            }
             if (!t.parent.empty() && !lib_types.contains(t.parent))
                 throw std::runtime_error("Manifest: unknown parent '" + t.parent + "' of " + t.name);
 
@@ -1690,6 +1738,22 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
         bool is_static = false;
         if (fab_name == "static") { is_static = true; iss >> fab_name; }
         iss >> symbol >> ret >> colon;
+
+        fab_name = qualify_manifest_name(fab_name);
+
+        auto qualify_manifest_type = [&](const std::string& t) -> std::string {
+            if (t.empty() || t.find("::") != std::string::npos) return t;
+            // qualify common namespaced lib type refs: Window -> gui::Window (if exists)
+            std::string cand = qualify_manifest_name(t);
+            if (is_lib_type(cand)) return cand;
+            if (is_lib_type(t)) return t;
+            for (const auto& [k, v] : lib_types)
+            {
+                auto p = k.rfind("::");
+                if (p != std::string::npos && k.substr(p + 2) == t) return k;
+            }
+            return t;
+        };
 
         std::vector<std::string> args, defs, nms;
         while (iss >> arg)
@@ -1718,8 +1782,11 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
                 nm = arg.substr(c + 1);
                 arg.resize(c);
             }
+            arg = qualify_manifest_type(arg);
             args.push_back(arg); defs.push_back(def); nms.push_back(nm);
         }
+
+        ret = qualify_manifest_type(ret);
 
         size_t first_def = positional_min(defs);
 
@@ -1868,6 +1935,29 @@ std::string Parser::resolve(const std::unordered_set<std::string>& known, const 
     return known.contains(n) ? n : "";
 }
 
+std::string Parser::resolve_lib_type(const std::string& n) const
+{
+    if (is_lib_type(n)) return n;
+    for (size_t k = ns_stack.size(); k > 0; --k)
+    {
+        std::string q;
+        for (size_t i = 0; i < k; ++i) q += ns_stack[i] + "::";
+        q += n;
+        if (is_lib_type(q)) return q;
+    }
+    std::string found;
+    for (auto& u : usings)
+    {
+        std::string q = u + "::" + n;
+        if (!is_lib_type(q)) continue;
+        if (!found.empty() && found != q)
+            throw std::runtime_error("Ambiguous type '" + n + "': found in '" + found
+                                     + "' and '" + q + "' (write the full name)");
+        found = q;
+    }
+    return found;
+}
+
 int Parser::chain_len(int at)
 {
     if (get(at).get_type() != token_type::WORDS) return 0;
@@ -1891,7 +1981,7 @@ bool Parser::at_decl()
     std::string t = chain_text(0, len);
     int at = len;
     while (get(at).get_type() == token_type::MULT) ++at;
-    return (!resolve_class(t).empty() || !resolve_enum(t).empty() || is_lib_type(t))
+    return (!resolve_class(t).empty() || !resolve_enum(t).empty() || is_lib_type(t) || !resolve_lib_type(t).empty())
         && get(at).get_type() == token_type::WORDS;
 }
 

@@ -75,6 +75,7 @@ private:
     std::string resolve(const std::unordered_set<std::string>& known, const std::string& n) const;
     std::string resolve_class(const std::string& n) const { return resolve(class_names, n); }
     std::string resolve_enum(const std::string& n) const  { return resolve(enum_names, n); }
+    std::string resolve_lib_type(const std::string& n) const;
     int  chain_len(int at);
     std::string chain_text(int at, int len);
     bool at_decl();
