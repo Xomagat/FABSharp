@@ -6,13 +6,15 @@ namespace gui
 
 class gui::Window free fab_window_free new window_new
 class gui::Label  free fab_label_free  new label_new
+class gui::Button free fab_button_free new button_new
 
 const center_x int -1
 const center_y int -1
 
-# Constructors (new gui::Window() / new gui::Label())
+# Constructors (new gui::Window() / new gui::Label() / new gui::Button())
 window_new fab_window_new gui::Window :
 label_new  fab_label_new  gui::Label  :
+button_new fab_button_new gui::Button :
 
 Window.set_size     fab_window_set_size     void : gui::Window, int, int
 Window.set_position fab_window_set_position void : gui::Window, int, int
@@ -27,3 +29,9 @@ Window.poll         fab_window_poll         void : gui::Window
 Label.set_position  fab_label_set_position  void : gui::Label, int, int
 Label.set_text      fab_label_set_text      void : gui::Label, string
 Label.attach        fab_label_attach        void : gui::Label, gui::Window
+
+Button.set_position fab_button_set_position void : gui::Button, int, int
+Button.set_size     fab_button_set_size     void : gui::Button, int, int
+Button.set_text     fab_button_set_text     void : gui::Button, string
+Button.attach       fab_button_attach       void : gui::Button, gui::Window
+Button.is_clicked   fab_button_is_clicked   bool : gui::Button

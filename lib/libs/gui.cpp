@@ -31,6 +31,17 @@ typedef struct FabLabel {
     int y;
 } FabLabel;
 
+typedef struct FabButton {
+    void* handle;
+    FabWindow* owner;
+    char* text;
+    int x;
+    int y;
+    int w;
+    int h;
+    bool clicked;
+} FabButton;
+
 static char* fab_dup(const char* s) {
     size_t n = s ? strlen(s) : 0;
     char* r = (char*)malloc(n + 1);
@@ -70,6 +81,12 @@ static LRESULT CALLBACK FabWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         if (self) { self->closed = true; self->handle = NULL; }
+        return 0;
+    case WM_COMMAND:
+        if (HIWORD(wp) == BN_CLICKED) {
+            FabButton* b = (FabButton*)GetPropA((HWND)lp, "FAB_BTN");
+            if (b) b->clicked = true;
+        }
         return 0;
     default:
         return DefWindowProcA(hwnd, msg, wp, lp);
@@ -197,7 +214,11 @@ void fab_window_show(void* p) {
     if (hwnd) { ShowWindow(hwnd, SW_SHOW); UpdateWindow(hwnd); }
 }
 
-void fab_window_poll(void* p) { (void)p; fab_gui_pump(); }
+void fab_window_poll(void* p) {
+    (void)p;
+    fab_gui_pump();
+    MsgWaitForMultipleObjects(0, NULL, FALSE, 16, QS_ALLINPUT);
+}
 
 void* fab_label_new(void) {
     FabLabel* l = (FabLabel*)calloc(1, sizeof(FabLabel));
@@ -255,11 +276,93 @@ void fab_label_set_text(void* p, const char* text) {
     if (hwnd && IsWindow(hwnd)) SetWindowTextA(hwnd, l->text);
 }
 
+void* fab_button_new(void) {
+    FabButton* b = (FabButton*)calloc(1, sizeof(FabButton));
+    b->text = fab_dup("Button");
+    b->x = 0; b->y = 0; b->w = 100; b->h = 30;
+    b->clicked = false;
+    return b;
+}
+
+void fab_button_free(void* p) {
+    if (!p) return;
+    FabButton* b = (FabButton*)p;
+    HWND hwnd = (HWND)b->handle;
+    if (hwnd && IsWindow(hwnd)) {
+        RemovePropA(hwnd, "FAB_BTN");
+        DestroyWindow(hwnd);
+    }
+    if (b->text) free(b->text);
+    free(b);
+}
+
+static void fab_button_realize(FabButton* b) {
+    if (!b || !b->owner) return;
+    HWND parent = (HWND)b->owner->handle;
+    if (!parent) return;
+    HWND hwnd = (HWND)b->handle;
+    if (hwnd && IsWindow(hwnd)) {
+        SetWindowTextA(hwnd, b->text ? b->text : "");
+        return;
+    }
+    hwnd = CreateWindowExA(0, "BUTTON", b->text ? b->text : "Button",
+        WS_TABSTOP | WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
+        b->x, b->y, b->w > 0 ? b->w : 100, b->h > 0 ? b->h : 30,
+        parent, NULL, GetModuleHandleA(NULL), NULL);
+    b->handle = hwnd;
+    if (hwnd) SetPropA(hwnd, "FAB_BTN", (HANDLE)b);
+}
+
+void fab_button_attach(void* p, void* win) {
+    if (!p) return;
+    FabButton* b = (FabButton*)p;
+    b->owner = (FabWindow*)win;
+    fab_button_realize(b);
+}
+
+void fab_button_set_position(void* p, int32_t x, int32_t y) {
+    if (!p) return;
+    FabButton* b = (FabButton*)p;
+    b->x = x; b->y = y;
+    if (!b->owner) b->owner = g_lastWindow;
+    fab_button_realize(b);
+    HWND hwnd = (HWND)b->handle;
+    if (hwnd && IsWindow(hwnd)) SetWindowPos(hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+}
+
+void fab_button_set_size(void* p, int32_t w, int32_t h) {
+    if (!p) return;
+    FabButton* b = (FabButton*)p;
+    b->w = w; b->h = h;
+    if (!b->owner) b->owner = g_lastWindow;
+    fab_button_realize(b);
+    HWND hwnd = (HWND)b->handle;
+    if (hwnd && IsWindow(hwnd)) SetWindowPos(hwnd, NULL, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER);
+}
+
+void fab_button_set_text(void* p, const char* text) {
+    if (!p) return;
+    FabButton* b = (FabButton*)p;
+    fab_setstr(&b->text, text);
+    if (!b->owner) b->owner = g_lastWindow;
+    fab_button_realize(b);
+    HWND hwnd = (HWND)b->handle;
+    if (hwnd && IsWindow(hwnd)) SetWindowTextA(hwnd, b->text);
+}
+
+bool fab_button_is_clicked(void* p) {
+    if (!p) return false;
+    FabButton* b = (FabButton*)p;
+    fab_gui_pump();
+    bool v = b->clicked;
+    b->clicked = false;
+    return v;
+}
+
 #elif defined(__linux__)
 /* Linux backend placeholder.
  * A real native backend can be implemented with X11/GTK; kept as a portable stub
- * by default so fabstd builds without extra system deps. Define FAB_GUI_USE_X11
- * and add X11 sources/libs to enable a native X11 backend. */
+ * by default so fabstd builds without extra system deps. */
 static void fab_gui_pump(void) {}
 
 void* fab_window_new(void) { FabWindow* w=(FabWindow*)calloc(1,sizeof(FabWindow)); w->w=400; w->h=400; w->title=fab_dup("Window"); w->icon=fab_dup(""); return w; }
@@ -279,6 +382,14 @@ void fab_label_free(void* p){ if(!p) return; FabLabel* l=(FabLabel*)p; if(l->tex
 void fab_label_attach(void* p, void* win){ if(!p) return; ((FabLabel*)p)->owner=(FabWindow*)win; }
 void fab_label_set_position(void* p, int32_t x, int32_t y){ if(!p) return; FabLabel* l=(FabLabel*)p; l->x=x; l->y=y; }
 void fab_label_set_text(void* p, const char* text){ if(!p) return; fab_setstr(&((FabLabel*)p)->text,text); }
+
+void* fab_button_new(void){ FabButton* b=(FabButton*)calloc(1,sizeof(FabButton)); b->text=fab_dup("Button"); b->w=100; b->h=30; return b; }
+void fab_button_free(void* p){ if(!p) return; FabButton* b=(FabButton*)p; if(b->text) free(b->text); free(b); }
+void fab_button_attach(void* p, void* win){ if(!p) return; ((FabButton*)p)->owner=(FabWindow*)win; }
+void fab_button_set_position(void* p, int32_t x, int32_t y){ if(!p) return; FabButton* b=(FabButton*)p; b->x=x; b->y=y; }
+void fab_button_set_size(void* p, int32_t w, int32_t h){ if(!p) return; FabButton* b=(FabButton*)p; b->w=w; b->h=h; }
+void fab_button_set_text(void* p, const char* text){ if(!p) return; fab_setstr(&((FabButton*)p)->text,text); }
+bool fab_button_is_clicked(void* p){ if(!p) return false; FabButton* b=(FabButton*)p; bool v=b->clicked; b->clicked=false; return v; }
 
 #else
 /* Portable stub backend: compiles everywhere; no native window. */
@@ -301,6 +412,14 @@ void fab_label_free(void* p){ if(!p) return; FabLabel* l=(FabLabel*)p; if(l->tex
 void fab_label_attach(void* p, void* win){ if(!p) return; ((FabLabel*)p)->owner=(FabWindow*)win; }
 void fab_label_set_position(void* p, int32_t x, int32_t y){ if(!p) return; FabLabel* l=(FabLabel*)p; l->x=x; l->y=y; }
 void fab_label_set_text(void* p, const char* text){ if(!p) return; fab_setstr(&((FabLabel*)p)->text,text); }
+
+void* fab_button_new(void){ FabButton* b=(FabButton*)calloc(1,sizeof(FabButton)); b->text=fab_dup("Button"); b->w=100; b->h=30; return b; }
+void fab_button_free(void* p){ if(!p) return; FabButton* b=(FabButton*)p; if(b->text) free(b->text); free(b); }
+void fab_button_attach(void* p, void* win){ if(!p) return; ((FabButton*)p)->owner=(FabWindow*)win; }
+void fab_button_set_position(void* p, int32_t x, int32_t y){ if(!p) return; FabButton* b=(FabButton*)p; b->x=x; b->y=y; }
+void fab_button_set_size(void* p, int32_t w, int32_t h){ if(!p) return; FabButton* b=(FabButton*)p; b->w=w; b->h=h; }
+void fab_button_set_text(void* p, const char* text){ if(!p) return; fab_setstr(&((FabButton*)p)->text,text); }
+bool fab_button_is_clicked(void* p){ if(!p) return false; FabButton* b=(FabButton*)p; bool v=b->clicked; b->clicked=false; return v; }
 
 #endif
 

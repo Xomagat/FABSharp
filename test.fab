@@ -1,33 +1,34 @@
 ﻿use gui;
-
 use namespace gui;
-
-no_console(true);
+gui::no_console(true);
 
 define main() -> int
 {
-    Window main = new gui::Window();
+    int score = 0;
 
-    main.set_size(400, 400);
+    Window main = new Window();
+    main.set_size(320, 180);
     main.set_position(center_x, center_y);
-    main.set_title("HelloWorld");
+    main.set_title("Button demo");
     main.show();
 
-    gui::Label text = new gui::Label();
-    text.set_position(50, 50);
-    text.set_text("Hello, World!");
+    Button btn = new Button();
+    btn.attach(main);
+    btn.set_position(100, 60);
+    btn.set_size(120, 32);
+    btn.set_text("Click me");
 
-    while (true)
+    Label lb = new Label();
+    lb.attach(main);
+    lb.set_position(100, 30);
+    lb.set_text(score.to_str());
+
+    while (!main.is_closed())
     {
         main.poll();
-        if main.is_closed()
-        {
-            writeln "CLOSE!";
-            break;
-        }
+        if btn.is_clicked() { score++; lb.set_text(score.to_str()); }
     }
 
-    delete text;
-    delete main;
+    delete btn, main, lb;
     return 0;
 }
