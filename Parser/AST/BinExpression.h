@@ -31,21 +31,68 @@ public:
 
         llvm::Type* fp_type = fp_result_type(left, right, b);
 
+        std::string lt = type_of(context, left), rt = type_of(context, right);
+        bool lptr = left->getType()->isPointerTy() && is_pointer(lt);
+        bool rptr = right->getType()->isPointerTy() && is_pointer(rt);
+
         if (left->getType()->isPointerTy() || right->getType()->isPointerTy())
         {
+            if (lt == "string" && rt == "string")
+            {
+                if (op != '+')
+                    throw std::runtime_error("Only '+' is supported for strings!");
+
+                auto fn = context.module.getOrInsertFunction("fab_concat2",
+                    llvm::FunctionType::get(b.getPtrTy(), {b.getPtrTy(), b.getPtrTy()}, false));
+                if (auto* f = llvm::dyn_cast<llvm::Function>(fn.getCallee())) f->setDoesNotThrow();
+
+                llvm::Value* r = b.CreateCall(fn, {left, right});
+                context.value_types[r] = "string";
+                return r;
+            }
+
+            if (lptr && rptr)
+            {
+                // pointer - pointer -> number of elements between them
+                if (op != '-')
+                    throw std::runtime_error("Only '-' is supported between two pointers");
+                if (lt != rt)
+                    throw std::runtime_error("Cannot subtract pointers of different types ('"
+                                             + lt + "' and '" + rt + "')");
+
+                llvm::Type* et = pointee_llvm(context, lt);
+                uint64_t esize = context.module.getDataLayout().getTypeAllocSize(et);
+                if (esize == 0) esize = 1;
+
+                llvm::Value* a = b.CreatePtrToInt(left, b.getInt64Ty());
+                llvm::Value* c = b.CreatePtrToInt(right, b.getInt64Ty());
+                llvm::Value* d = b.CreateSub(a, c);
+                return tag(context, b.CreateSDiv(d, b.getInt64((int64_t)esize)), "long");
+            }
+
+            if (lptr || rptr)
+            {
+                // pointer +/- integer, integer + pointer
+                llvm::Value* p    = lptr ? left  : right;
+                llvm::Value* iv   = lptr ? right : left;
+                std::string pt    = lptr ? lt    : rt;
+                std::string it    = lptr ? rt    : lt;
+
+                if (!iv->getType()->isIntegerTy())
+                    throw std::runtime_error("Pointer arithmetic needs an integer index, got '" + it + "'");
+                if (op != '+' && !(op == '-' && lptr))
+                    throw std::runtime_error("Unsupported operator '" + std::string(1, op)
+                                             + "' for pointer type '" + pt + "'");
+
+                llvm::Value* idx = coerceToType(iv, b.getInt64Ty(), b);
+                if (op == '-') idx = b.CreateNeg(idx, "ptr.neg");
+                llvm::Value* r = emit_ptr_gep(context, p, pt, idx, "ptr.arith");
+                return tag(context, r, pt);
+            }
+
             if (op != '+')
                 throw std::runtime_error("Only '+' is supported for strings!");
-
-            if (type_of(context, left) != "string" || type_of(context, right) != "string")
-                throw std::runtime_error("'+' needs a string on both sides: use $\"...{x}...\" or x.to_str()");
-
-            auto fn = context.module.getOrInsertFunction("fab_concat2",
-                llvm::FunctionType::get(b.getPtrTy(), {b.getPtrTy(), b.getPtrTy()}, false));
-            if (auto* f = llvm::dyn_cast<llvm::Function>(fn.getCallee())) f->setDoesNotThrow();
-
-            llvm::Value* r = b.CreateCall(fn, {left, right});
-            context.value_types[r] = "string";
-            return r;
+            throw std::runtime_error("'+' needs a string on both sides: use $\"...{x}...\" or x.to_str()");
         }
 
         if (left->getType()->isFloatingPointTy() || right->getType()->isFloatingPointTy())
@@ -67,7 +114,6 @@ public:
         if (!left->getType()->isIntegerTy() || !right->getType()->isIntegerTy())
             throw std::runtime_error("Codegen only supports integer/float arithmetic for now!");
 
-        std::string lt = type_of(context, left), rt = type_of(context, right);
         unsigned lw = left->getType()->getIntegerBitWidth();
         unsigned rw = right->getType()->getIntegerBitWidth();
 

@@ -45,6 +45,10 @@ public:
             if (left_null) left = nullv; else right = nullv;
         }
 
+        std::string lt = type_of(ctx, left), rt = type_of(ctx, right);
+        bool lptr = left->getType()->isPointerTy() && is_pointer(lt);
+        bool rptr = right->getType()->isPointerTy() && is_pointer(rt);
+
         if (left->getType()->isStructTy() || right->getType()->isStructTy())
             throw std::runtime_error("Structs cannot be compared with ==/<: compare fields");
 
@@ -69,6 +73,28 @@ public:
             if (op == ">=") return b.CreateICmpSGE(c, z);
         }
 
+        if (lptr || rptr)
+        {
+            auto& b = ctx.builder;
+            bool lnull = llvm::isa<llvm::ConstantPointerNull>(left);
+            bool rnull = llvm::isa<llvm::ConstantPointerNull>(right);
+            if (lptr && rptr && lt != rt && !lnull && !rnull)
+                throw std::runtime_error("Cannot compare pointers of different types ('"
+                                         + lt + "' and '" + rt + "')");
+
+            if (op == "==") return b.CreateICmpEQ(left, right);
+            if (op == "!=") return b.CreateICmpNE(left, right);
+
+            // Ordering is defined on unsigned integer representations of addresses.
+            llvm::Value* a = b.CreatePtrToInt(left, b.getInt64Ty());
+            llvm::Value* c = b.CreatePtrToInt(right, b.getInt64Ty());
+            if (op == "<")  return b.CreateICmpULT(a, c);
+            if (op == ">")  return b.CreateICmpUGT(a, c);
+            if (op == "<=") return b.CreateICmpULE(a, c);
+            if (op == ">=") return b.CreateICmpUGE(a, c);
+            throw std::runtime_error("Codegen for this conditional operator not implemented yet!");
+        }
+
         bool isFloat = left->getType()->isFloatingPointTy() || right->getType()->isFloatingPointTy();
         llvm::Type* fp_type = fp_result_type(left, right, ctx.builder);
 
@@ -88,7 +114,6 @@ public:
 
         if (left->getType()->isIntegerTy() && right->getType()->isIntegerTy())
         {
-            std::string lt = type_of(ctx, left), rt = type_of(ctx, right);
             unsigned lw = left->getType()->getIntegerBitWidth();
             unsigned rw = right->getType()->getIntegerBitWidth();
             unsigned w  = std::max(lw, rw);                     // здесь 32 не добавляем, как и раньше

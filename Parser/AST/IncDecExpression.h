@@ -21,6 +21,8 @@ private:
     {
         auto& b = ctx.builder;
         LValue lv;
+        if (expr->is_const_lvalue(ctx))
+            throw std::runtime_error("Cannot modify a value through a pointer to const");
 
         if (auto* var = dynamic_cast<VariableExpression*>(expr.get()))
         {
@@ -81,7 +83,21 @@ public:
         llvm::Value* oldValue = ld;
         llvm::Value* newValue = nullptr;
 
-        if (lv.ty->isIntegerTy() && !lv.ty->isIntegerTy(1))
+        if (is_pointer(lv.type))
+        {
+            // Apply pointer scaling via GEP. The adjusted address is a borrowed
+            // pointer: clear the owning flag so scope cleanup cannot delete it.
+            llvm::Value* step = b.getInt64(is_inc ? 1 : -1);
+            newValue = emit_ptr_gep(ctx, oldValue, lv.type, step, "ptr.inc");
+            std::string own_name = expr->var_name();
+            if (!own_name.empty())
+            {
+                auto oit = ctx.var_owned.find(own_name);
+                if (oit != ctx.var_owned.end())
+                    b.CreateStore(b.getFalse(), oit->second)->setVolatile(ctx.volatile_locals);
+            }
+        }
+        else if (lv.ty->isIntegerTy() && !lv.ty->isIntegerTy(1))
         {
             llvm::Value* one = llvm::ConstantInt::get(lv.ty, 1);
             newValue = is_inc ? b.CreateAdd(oldValue, one, "inc")

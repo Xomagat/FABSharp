@@ -413,15 +413,21 @@ public:
     const Expression& target_expr() const { return *target; }
     const std::string& field_name() const { return name; }
 
+    bool borrows_local(CodegenContext& ctx) const override { return target->borrows_local(ctx); }
+    bool is_const_lvalue(CodegenContext& ctx) const override { return target->is_const_lvalue(ctx); }
+
     llvm::Value* codegen_ptr(CodegenContext& ctx, std::string& ftype, bool* in_struct = nullptr) const
     {
         std::string cls;
         llvm::Value* obj = emit_base(ctx, *target, cls);
-        if (is_lib_type(cls))
-            throw std::runtime_error("Type '" + cls + "' property '" + name + "' has no address");
-        if (!is_class(cls)) throw std::runtime_error("Type '" + cls + "' has no fields!");
-        if (in_struct) *in_struct = is_struct(cls);
-        return emit_field_ptr(ctx, obj, cls, name, ftype, is_struct(cls));
+        std::string real_cls = strip_type_const(cls);
+        if (is_lib_type(real_cls))
+            throw std::runtime_error("Type '" + real_cls + "' property '" + name + "' has no address");
+        if (!is_class(real_cls)) throw std::runtime_error("Type '" + real_cls + "' has no fields!");
+        if (in_struct) *in_struct = is_struct(real_cls);
+        llvm::Value* r = emit_field_ptr(ctx, obj, real_cls, name, ftype, is_struct(real_cls));
+        if (is_const_qualified(cls) && !is_const_qualified(ftype)) ftype = "const " + ftype;
+        return r;
     }
 
     llvm::Value* codegen_addr(CodegenContext& ctx, std::string& type_out) const override
@@ -433,10 +439,11 @@ public:
     {
         std::string cls;
         llvm::Value* obj = emit_base(ctx, *target, cls);
-        if (is_lib_type(cls))
+        std::string real_cls = strip_type_const(cls);
+        if (is_lib_type(real_cls))
         {
-            auto* p = find_lib_prop(cls, name);
-            if (!p) throw std::runtime_error("Type '" + cls + "' has no property '" + name + "'");
+            auto* p = find_lib_prop(real_cls, name);
+            if (!p) throw std::runtime_error("Type '" + real_cls + "' has no property '" + name + "'");
             if (p->getter.empty()) throw std::runtime_error("Property '" + cls + "." + name + "' is write-only");
             auto& b = ctx.builder;
             llvm::Type* rt = type_to_llvm(p->type, b);
@@ -446,11 +453,12 @@ public:
             ctx.value_types[r] = p->type;
             return r;
         }
-        if (!is_class(cls)) throw std::runtime_error("Type '" + cls + "' has no fields!");
+        if (!is_class(real_cls)) throw std::runtime_error("Type '" + real_cls + "' has no fields!");
         std::string ft;
-        llvm::Value* ptr = emit_field_ptr(ctx, obj, cls, name, ft, is_struct(cls));
-        llvm::Value* v = ctx.builder.CreateLoad(type_to_llvm(ft, ctx.builder), ptr);
-        ctx.value_types[v] = ft;
+        llvm::Value* ptr = emit_field_ptr(ctx, obj, real_cls, name, ft, is_struct(real_cls));
+        std::string vt = strip_type_const(ft);
+        llvm::Value* v = ctx.builder.CreateLoad(type_to_llvm(vt, ctx.builder), ptr);
+        ctx.value_types[v] = vt;
         return v;
     }
 
@@ -468,6 +476,8 @@ public:
     void codegen(CodegenContext& ctx) const override
     {
         auto* fe = dynamic_cast<const FieldExpression*>(target.get());
+        if (target->is_const_lvalue(ctx))
+            throw std::runtime_error("Cannot assign to a field through a pointer to const");
 
         // Lib type property setter: main.title = "..." 
         {
@@ -538,22 +548,45 @@ public:
 
                 if (is_rc_type(pt))
                 {
+                    // Pointer to a class reference: release the reference.
                     emit_release(ctx, v);
                 }
                 else
                 {
-                    auto fn = ctx.module.getOrInsertFunction("fab_ptr_delete",
-                        llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy()}, false));
-                    b.CreateCall(fn, {v});
+                    // Owning raw pointer from `new T(...)`. The ownership flag
+                    // distinguishes owned heap pointers from &x/field addresses.
+                    auto oit = ctx.var_owned.find(name);
+                    if (oit != ctx.var_owned.end())
+                    {
+                        auto* is_own = b.CreateLoad(b.getInt1Ty(), oit->second);
+                        is_own->setVolatile(vol);
+                        auto* nonnull = b.CreateIsNotNull(v);
+                        auto* del_now = b.CreateAnd(nonnull, is_own);
+                        emit_fail_if(ctx, b.CreateAnd(nonnull, b.CreateNot(is_own)),
+                            "Invalid delete: pointer is not an owned heap pointer (or was already deleted)");
+
+                        // Free only when it is an owned, non-null pointer.
+                        llvm::Function* fn_cur = b.GetInsertBlock()->getParent();
+                        auto* doBB   = llvm::BasicBlock::Create(ctx.context, "ptr.del", fn_cur);
+                        auto* contBB = llvm::BasicBlock::Create(ctx.context, "ptr.del.cont", fn_cur);
+                        b.CreateCondBr(del_now, doBB, contBB);
+                        b.SetInsertPoint(doBB);
+                        emit_ptr_delete_checked(ctx, v,
+                            "Invalid delete: pointer was not allocated by 'new' (or was already deleted)");
+                        b.CreateBr(contBB);
+                        b.SetInsertPoint(contBB);
+                        b.CreateStore(b.getFalse(), oit->second)->setVolatile(vol);
+                    }
+                    else
+                    {
+                        // Non-local/legacy: check at runtime.
+                        emit_ptr_delete_checked(ctx, v,
+                            "Invalid delete: pointer was not allocated by 'new' (or was already deleted)");
+                    }
                 }
 
-                if (is_local)
-                {
-                    ctx.variables.erase(name);
-                    ctx.var_types.erase(name);
-                    ctx.const_vars.erase(name);
-                    ctx.var_owned.erase(name);
-                }
+                // Keep the variable usable: it now holds null and owns nothing.
+                b.CreateStore(llvm::ConstantPointerNull::get(b.getPtrTy()), slot)->setVolatile(vol);
                 continue;
             }
 

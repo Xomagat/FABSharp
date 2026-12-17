@@ -10,6 +10,19 @@
 #include "alloc.h"
 
 #include <limits.h>
+#include <stdint.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+static SRWLOCK g_ptr_lock = SRWLOCK_INIT;
+static inline void ptr_lock()   { AcquireSRWLockExclusive(&g_ptr_lock); }
+static inline void ptr_unlock() { ReleaseSRWLockExclusive(&g_ptr_lock); }
+#else
+#include <pthread.h>
+static pthread_mutex_t g_ptr_lock = PTHREAD_MUTEX_INITIALIZER;
+static inline void ptr_lock()   { pthread_mutex_lock(&g_ptr_lock); }
+static inline void ptr_unlock() { pthread_mutex_unlock(&g_ptr_lock); }
+#endif
 
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -20,7 +33,6 @@ static inline long long a_add(volatile long long* p, long long v) { return __ato
 
 // Memory is taken from the system in 1 MB chunks and handed out by moving a pointer.
 // Requests above 64 KB go straight to malloc, so a big string does not waste the rest of a chunk.
-// The program is single-threaded, so there are no locks.
 #define FAB_BUMP_CHUNK (1u << 20)
 #define FAB_BUMP_LARGE (64u << 10)
 
@@ -149,31 +161,95 @@ extern "C" char* fab_concat_n(const char** parts, int n)
 }
 // ---- raw pointers: 'new int(value)' allocates heap memory, 'delete p' frees it ----
 // The table lets 'delete' tell a heap pointer from the address of a local
-// variable (deleting stack memory would corrupt the heap).
-static void** g_ptr_tab = nullptr;
-static size_t g_ptr_len = 0, g_ptr_cap = 0;
+// variable (deleting stack memory would corrupt the heap). It is also used to
+// diagnose double/invalid deletes. Guarded by a lock because FAB# supports threads.
+struct PtrEntry { uintptr_t key; void* ptr; unsigned char used; };
+
+static PtrEntry* g_ptr_tab = nullptr;
+static size_t g_ptr_cap = 0, g_ptr_len = 0;
+
+static inline uintptr_t ptr_hash(uintptr_t x)
+{
+    // Mix pointer bits (pointers are usually aligned).
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return x;
+}
+
+static void ptr_rehash(size_t new_cap)
+{
+    PtrEntry* nt = (PtrEntry*)calloc(new_cap, sizeof(PtrEntry));
+    if (!nt) fab_oom();
+    for (size_t i = 0; i < g_ptr_cap; ++i)
+    {
+        if (!g_ptr_tab[i].used) continue;
+        size_t mask = new_cap - 1;
+        size_t pos = (size_t)ptr_hash(g_ptr_tab[i].key) & mask;
+        while (nt[pos].used) pos = (pos + 1) & mask;
+        nt[pos] = g_ptr_tab[i];
+    }
+    free(g_ptr_tab);
+    g_ptr_tab = nt;
+    g_ptr_cap = new_cap;
+}
+
+static void ptr_grow_if_needed()
+{
+    if (g_ptr_cap == 0) { ptr_rehash(128); return; }
+    // keep load factor < 0.7
+    if ((g_ptr_len + 1) * 10 <= g_ptr_cap * 7) return;
+    ptr_rehash(g_ptr_cap * 2);
+}
 
 static void ptr_track(void* p)
 {
-    if (g_ptr_len == g_ptr_cap)
+    ptr_grow_if_needed();
+    uintptr_t key = (uintptr_t)p;
+    size_t mask = g_ptr_cap - 1;
+    size_t pos = (size_t)ptr_hash(key) & mask;
+    while (g_ptr_tab[pos].used)
     {
-        size_t cap = g_ptr_cap ? g_ptr_cap * 2 : 64;
-        void** t = (void**)realloc(g_ptr_tab, cap * sizeof(void*));
-        if (!t) fab_oom();
-        g_ptr_tab = t;
-        g_ptr_cap = cap;
+        if (g_ptr_tab[pos].key == key) { g_ptr_tab[pos].ptr = p; return; }
+        pos = (pos + 1) & mask;
     }
-    g_ptr_tab[g_ptr_len++] = p;
+    g_ptr_tab[pos].used = 1;
+    g_ptr_tab[pos].key = key;
+    g_ptr_tab[pos].ptr = p;
+    g_ptr_len++;
 }
 
 static int ptr_untrack(void* p)
 {
-    for (size_t i = 0; i < g_ptr_len; ++i)
-        if (g_ptr_tab[i] == p)
+    if (g_ptr_cap == 0) return 0;
+    uintptr_t key = (uintptr_t)p;
+    size_t mask = g_ptr_cap - 1;
+    size_t pos = (size_t)ptr_hash(key) & mask;
+    while (g_ptr_tab[pos].used)
+    {
+        if (g_ptr_tab[pos].key == key)
         {
-            g_ptr_tab[i] = g_ptr_tab[--g_ptr_len];
+            // delete with backward-shift
+            size_t cur = pos;
+            size_t next = (cur + 1) & mask;
+            while (g_ptr_tab[next].used)
+            {
+                size_t home = (size_t)ptr_hash(g_ptr_tab[next].key) & mask;
+                bool move = (cur <= next) ? (home <= cur || home > next)
+                                          : (home <= cur && home > next);
+                if (move) { g_ptr_tab[cur] = g_ptr_tab[next]; cur = next; }
+                next = (next + 1) & mask;
+            }
+            g_ptr_tab[cur].used = 0;
+            g_ptr_tab[cur].ptr = nullptr;
+            g_ptr_tab[cur].key = 0;
+            g_ptr_len--;
             return 1;
         }
+        pos = (pos + 1) & mask;
+    }
     return 0;
 }
 
@@ -182,14 +258,19 @@ extern "C" void* fab_ptr_new(long long n)
     if (n <= 0) n = 1;
     void* p = calloc(1, (size_t)n);
     if (!p) fab_oom();
+    ptr_lock();
     ptr_track(p);
+    ptr_unlock();
     return p;
 }
 
 extern "C" int fab_ptr_delete(void* p)
 {
     if (!p) return 1;
-    if (!ptr_untrack(p)) return 0;
+    ptr_lock();
+    int ok = ptr_untrack(p);
+    ptr_unlock();
+    if (!ok) return 0;
     free(p);
     return 1;
 }

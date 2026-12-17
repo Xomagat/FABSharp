@@ -20,6 +20,8 @@ public:
     {
         if (expr)
         {
+            if (expr->borrows_local(context))
+                throw std::runtime_error("Cannot return the address of a local variable: the pointer would dangle");
             auto* it = type_to_llvm(context.current_ret, context.builder);
             llvm::Value* v = expr->is_null_literal() ? llvm::Constant::getNullValue(it)
                                                      : expr->codegen_expected(context, context.current_ret);

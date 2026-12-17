@@ -1,251 +1,59 @@
-﻿use gui;
-use namespace gui;
-no_console(true);
+﻿struct Point
+{
+    int x;
+    int y;
+}
+
+define sum_first(int* p, int n) -> int
+{
+    int i = 0;
+    int s = 0;
+    while (i < n)
+    {
+        s = s + p[i];
+        i++;
+    }
+    return s;
+}
 
 define main() -> int
 {
-    // Window: constructor + basic setters/getters/methods
-    Window main = new Window();
-    main.set_title("GUI methods test");
-    main.set_icon("");
-    main.set_bounds(center_x, center_y, 560, 360);
-    main.set_size_pos(main.get_x(), main.get_y(), 560, 360);
-    main.set_width(560);
-    main.set_height(360);
-    main.set_x(main.get_x());
-    main.set_y(main.get_y());
-    main.set_visible(true);
-    main.set_enabled(true);
-    main.set_topmost(false);
-    main.bring_to_front();
-    main.send_to_back();
-    main.bring_to_front();
-    main.center();
-    main.redraw();
-    main.update();
-    main.disable();
-    main.enable();
-    if main.is_enabled() { }
-    if main.is_visible() { }
-    if main.is_minimized() { }
-    string icon = main.get_icon();
-    main.show();
+    // new / deref / write through pointer
+    int* p = new int(7);
+    writeln *p;
+    *p = 9;
+    writeln *p;
 
-    // Label: attach/bounds/move/resize/text/visibility/enabled
-    Label status = new Label();
-    status.attach(main);
-    status.set_bounds(20, 20, 520, 24);
-    status.set_text("Ready: click buttons to test new methods");
-    status.show();
+    // new T[n], indexing, pointer arithmetic, difference, comparisons
+    int* arr = new int[4];
+    arr[0] = 10;
+    arr[1] = 20;
+    arr[2] = 30;
+    arr[3] = 40;
+    writeln sum_first(arr, 4);
+    writeln *(arr + 2);
+    writeln (arr + 3) - arr;
+    writeln arr != null;
+    writeln arr < arr + 1;
 
-    Label info = new Label();
-    info.attach(main);
-    info.move(20, 50);
-    info.resize(520, 24);
-    info.clear();
-    info.set_text("info: visible");
-    info.set_x(20);
-    info.set_y(50);
-    info.set_width(520);
-    info.set_height(24);
-    info.set_enabled(true);
-    info.enable();
+    // address-of local + arrow field access/write
+    Point pt = Point(1, 2);
+    Point* pp = &pt;
+    writeln pp->x;
+    pp->y = 99;
+    writeln pt.y;
 
-    // Buttons
-    Button btnTop = new Button();
-    btnTop.attach(main);
-    btnTop.set_bounds(20, 90, 160, 30);
-    btnTop.set_text("Toggle topmost");
-    btnTop.focus();
+    delete p;
+    delete arr;
 
-    Button btnVis = new Button();
-    btnVis.attach(main);
-    btnVis.set_position(200, 90);
-    btnVis.set_size(160, 30);
-    btnVis.text = "Toggle info";
-    btnVis.visible = true;
-    btnVis.enabled = true;
+    // delete nulls the pointer slot; it can be reused
+    int* q = new int(5);
+    delete q;
+    writeln q == null;
+    q = new int(6);
+    writeln *q;
+    delete q;
 
-    Button btnMove = new Button();
-    btnMove.attach(main);
-    btnMove.move(380, 90);
-    btnMove.resize(150, 30);
-    btnMove.set_text("Move/resize");
-
-    Button btnMax = new Button();
-    btnMax.attach(main);
-    btnMax.set_bounds(20, 140, 160, 30);
-    btnMax.set_text("Max/restore");
-
-    Button btnPress = new Button();
-    btnPress.attach(main);
-    btnPress.set_bounds(200, 140, 160, 30);
-    btnPress.set_text("Hold: released");
-
-    Button btnEnable = new Button();
-    btnEnable.attach(main);
-    btnEnable.set_bounds(380, 140, 150, 30);
-    btnEnable.set_text("Enable/disable");
-
-    Button btnClick = new Button();
-    btnClick.attach(main);
-    btnClick.set_bounds(20, 190, 160, 30);
-    btnClick.set_text("Click Close");
-
-    Button btnHide = new Button();
-    btnHide.attach(main);
-    btnHide.set_bounds(200, 190, 160, 30);
-    btnHide.set_text("Hide/show Close");
-
-    Button btnQuit = new Button();
-    btnQuit.attach(main);
-    btnQuit.set_bounds(380, 190, 150, 30);
-    btnQuit.set_text("Close");
-    btnQuit.set_visible(true);
-    btnQuit.set_enabled(true);
-
-    int moved = 0;
-
-    while (main.is_open())
-    {
-        main.poll();
-
-        // topmost + redraw/update
-        if btnTop.is_clicked()
-        {
-            main.toggle_topmost();
-            if main.is_topmost() { status.set_text("Window.topmost = on"); }
-            else { status.set_text("Window.topmost = off"); }
-            main.redraw();
-            main.update();
-        }
-
-        // label visibility/toggle/get_text
-        if btnVis.is_clicked()
-        {
-            info.toggle_visible();
-            if info.is_visible()
-            {
-                info.set_text("info: visible");
-                status.set_text(info.get_text());
-            }
-            else
-            {
-                status.set_text("info: hidden (toggle_visible)");
-            }
-        }
-
-        // move/resize/set_bounds/center
-        if btnMove.is_clicked()
-        {
-            if moved == 0
-            {
-                main.move(120, 120);
-                main.resize(600, 380);
-                moved = 1;
-                status.set_text("Window.move/resize");
-            }
-            else
-            {
-                main.set_bounds(center_x, center_y, 560, 360);
-                moved = 0;
-                status.set_text("Window.set_bounds/center_x/center_y");
-            }
-        }
-
-        // maximize/restore/minimize state checks
-        if btnMax.is_clicked()
-        {
-            if main.is_maximized()
-            {
-                main.restore();
-                status.set_text("Window.restore (was maximized)");
-            }
-            else
-            {
-                main.maximize();
-                status.set_text("Window.maximize");
-            }
-        }
-
-        // button pressed state
-        if btnPress.is_pressed()
-        {
-            btnPress.set_text("Hold: pressed");
-            status.set_text("Button.is_pressed = true");
-        }
-        else
-        {
-            btnPress.set_text("Hold: released");
-        }
-
-        // enable/disable + is_enabled + toggle_enabled
-        if btnEnable.is_clicked()
-        {
-            if btnPress.is_enabled()
-            {
-                btnPress.disable();
-                btnEnable.set_text("Enable hold");
-                status.set_text("Button.disable / is_enabled=false");
-            }
-            else
-            {
-                btnPress.enable();
-                btnEnable.set_text("Disable hold");
-                status.set_text("Button.enable / is_enabled=true");
-            }
-        }
-
-        // programmatic click()
-        if btnClick.is_clicked()
-        {
-            status.set_text("Button.click() -> Close");
-            btnQuit.click();
-        }
-
-        // hide/show + set_visible/is_visible
-        if btnHide.is_clicked()
-        {
-            if btnQuit.is_visible()
-            {
-                btnQuit.hide();
-                status.set_text("Close hidden (hide/is_visible)");
-            }
-            else
-            {
-                btnQuit.show();
-                status.set_text("Close shown (show/is_visible)");
-            }
-        }
-
-        // close path
-        if btnQuit.is_clicked()
-        {
-            status.set_text("Closing...");
-            main.close();
-        }
-
-        // keep info position/size in sync via getters/setters (exercise methods)
-        info.set_x(info.get_x());
-        info.set_y(info.get_y());
-        info.set_width(info.get_width());
-        info.set_height(info.get_height());
-    }
-
-    // also exercise is_closed() after loop
-    if main.is_closed() { }
-
-    delete btnQuit;
-    delete btnHide;
-    delete btnClick;
-    delete btnEnable;
-    delete btnPress;
-    delete btnMax;
-    delete btnMove;
-    delete btnVis;
-    delete btnTop;
-    delete info;
-    delete status;
-    delete main;
+    writeln "ok";
     return 0;
 }

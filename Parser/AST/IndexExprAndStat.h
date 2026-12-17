@@ -19,11 +19,33 @@ public:
     IndexExpression(std::unique_ptr<Expression> target, std::unique_ptr<Expression> index)
         : target(std::move(target)), index(std::move(index)) {}
 
+    bool borrows_local(CodegenContext& ctx) const override { return target->borrows_local(ctx); }
+    bool is_const_lvalue(CodegenContext& ctx) const override { return target->is_const_lvalue(ctx); }
+
     void assign(CodegenContext& ctx, const Expression& value) const
     {
         auto& b = ctx.builder;
         llvm::Value* base = target->codegen(ctx);
         std::string t = type_of(ctx, base);
+
+        if (is_pointer(t))
+        {
+            if (is_const_pointee(t))
+                throw std::runtime_error("Cannot assign through a pointer to const");
+            std::string elem = pointee(t);
+            llvm::Type* et = type_to_llvm(elem, b);
+            llvm::Value* idx = coerceToType(index->codegen(ctx), b.getInt64Ty(), b);
+            llvm::Value* ep = emit_ptr_gep(ctx, base, t, idx, "ptr.elem");
+
+            llvm::Value* v = value.is_null_literal()
+                ? llvm::Constant::getNullValue(et)
+                : value.codegen_expected(ctx, elem);
+            raii_release_expr(ctx, value);
+            v = coerceToType(v, et, b);
+
+            if (is_rc_type(elem)) emit_store_ref(ctx, ep, v); else b.CreateStore(v, ep);
+            return;
+        }
 
         if (t.starts_with("dict<"))
         {
@@ -65,6 +87,14 @@ public:
 
         llvm::Value* list = target->codegen(ctx);
         std::string t = type_of(ctx, list);
+        if (is_pointer(t))
+        {
+            if (is_const_pointee(t))
+                throw std::runtime_error("Cannot modify an element through a pointer to const");
+            elem_out = pointee(t);
+            llvm::Value* idx = coerceToType(index->codegen(ctx), b.getInt64Ty(), b);
+            return emit_ptr_gep(ctx, list, t, idx, "ptr.elem");
+        }
         if (!t.starts_with("list<"))
             throw std::runtime_error("Cannot assign by index to type '" + t + "'!");
 
@@ -98,6 +128,13 @@ public:
             llvm::Value* p = b.CreateCall(fn, {base, key});
             emit_fail_if(ctx, b.CreateIsNull(p), "Key not found in dict");
             return p;
+        }
+
+        if (is_pointer(t))
+        {
+            type_out = pointee(t);
+            llvm::Value* idx = coerceToType(index->codegen(ctx), b.getInt64Ty(), b);
+            return emit_ptr_gep(ctx, base, t, idx, "ptr.elem");
         }
 
         if (!t.starts_with("list<")) return nullptr;
@@ -141,6 +178,15 @@ public:
             emit_fail_if(ctx, b.CreateICmpUGE(idx, len), "String index out of range");
             llvm::Value* p = b.CreateGEP(b.getInt8Ty(), base, idx);
             return b.CreateLoad(b.getInt8Ty(), p);
+        }
+
+        if (is_pointer(t))
+        {
+            std::string elem = strip_type_const(pointee(t));
+            llvm::Type* et = type_to_llvm(elem, b);
+            llvm::Value* p = emit_ptr_gep(ctx, base, t, idx, "ptr.elem");
+            llvm::Value* v = b.CreateLoad(et, p);
+            return tag(ctx, v, elem);
         }
 
         if (!t.starts_with("list<"))
@@ -192,6 +238,8 @@ public:
     void codegen(CodegenContext& ctx) const override
     {
         auto& b = ctx.builder;
+        if (target->is_const_lvalue(ctx))
+            throw std::runtime_error("Cannot assign through a pointer to const");
         std::string t;
         llvm::Value* ptr = target->codegen_addr(ctx, t);
         if (!ptr)

@@ -381,7 +381,8 @@ std::unique_ptr<Statement> Parser::statement_impl()
             }
 
             auto t1 = get(len).get_type();
-            if (t1 == token_type::LPARENT || t1 == token_type::DOT || t1 == token_type::LSQUARE)
+            if (t1 == token_type::LPARENT || t1 == token_type::DOT
+                || t1 == token_type::LSQUARE || t1 == token_type::ARROW)
             {
                 auto e = expression();
                 if (match(token_type::EQ))
@@ -390,7 +391,9 @@ std::unique_ptr<Statement> Parser::statement_impl()
                     if (!match(token_type::SEMI)) throw std::runtime_error("You miss the ;");
                     if (dynamic_cast<FieldExpression*>(e.get()))
                         return std::make_unique<FieldAssignStatement>(std::move(e), std::move(v));
-                    return std::make_unique<IndexAssignStatement>(std::move(e), std::move(v));
+                    if (dynamic_cast<IndexExpression*>(e.get()))
+                        return std::make_unique<IndexAssignStatement>(std::move(e), std::move(v));
+                    return std::make_unique<LValueAssignStatement>(std::move(e), std::move(v));
                 }
                 if (!match(token_type::SEMI)) throw std::runtime_error("You miss the ;");
                 return std::make_unique<FunctionStatement>(std::move(e));
@@ -542,10 +545,14 @@ std::unique_ptr<Statement> Parser::assigment_statement(bool no_semi)
             return std::make_unique<AssigementStatement>("", name, std::move(binExpr));
         }
     }
-    else if (current.get_type() == token_type::CONST && get(1).get_type() == token_type::TYPES || get(1).get_type() == token_type::UN)
+    else if (current.get_type() == token_type::CONST &&
+             (get(1).get_type() == token_type::TYPES || get(1).get_type() == token_type::UN
+              || get(1).get_type() == token_type::WORDS))
     {
         consume(token_type::CONST);
         std::string type = parse_type();
+        // `const T* p` means "pointer to const T", not a const pointer slot.
+        if (is_pointer(type)) type = "const " + type;
         std::string name = consume(token_type::WORDS).get_text();
         consume(token_type::EQ);
         std::unique_ptr<Expression> expr = expression();
@@ -1204,6 +1211,20 @@ std::unique_ptr<Expression> Parser::postfix()
             else
                 expr = std::make_unique<FieldExpression>(std::move(expr), name);
         }
+        else if (match(token_type::ARROW))
+        {
+            std::string name = consume(token_type::WORDS).get_text();
+            auto deref = std::make_unique<UnaryExpression>('*', std::move(expr));
+            if (match(token_type::LPARENT))
+            {
+                auto call = std::make_unique<MethodCallExpression>(name, std::move(deref));
+                parse_call_args([&](std::string n, std::unique_ptr<Expression> e)
+                                { call->add_arg(std::move(n), std::move(e)); });
+                expr = std::move(call);
+            }
+            else
+                expr = std::make_unique<FieldExpression>(std::move(deref), name);
+        }
         else if (match(token_type::LSQUARE))
         {
             auto idx = expression();
@@ -1414,6 +1435,13 @@ std::unique_ptr<Expression> Parser::primary_impl()
             std::string type = parse_type();
             if (type == "void" || is_pointer(type))
                 throw std::runtime_error("'new' expects a value type: use 'new int(value)'");
+
+            if (match(token_type::LSQUARE))
+            {
+                auto count = expression();
+                consume(token_type::RSQUARE);
+                return std::make_unique<NewArrayExpression>(type, std::move(count));
+            }
 
             std::unique_ptr<Expression> init;
             if (match(token_type::LPARENT))

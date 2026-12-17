@@ -30,7 +30,18 @@ inline std::unordered_set<std::string> class_names;
 inline std::unordered_set<std::string> namespace_names;
 
 inline std::unordered_set<std::string> struct_names;
-inline bool is_struct(const std::string& t) { return struct_names.contains(t); }
+
+// A leading 'const ' qualifies the pointee (`const T*`), not the variable
+// itself. Strip it before looking types up in the various type tables.
+inline std::string strip_type_const(std::string t)
+{
+    if (t.starts_with("const ")) t.erase(0, 6);
+    return t;
+}
+
+inline bool is_const_qualified(const std::string& t) { return t.starts_with("const "); }
+
+inline bool is_struct(const std::string& t) { return struct_names.contains(strip_type_const(t)); }
 
 inline std::unordered_map<std::string, StdlibVarInfo> stdlib_vars;
 
@@ -102,7 +113,7 @@ inline int class_distance(std::string from, const std::string& to)
     return -1;
 }
 
-inline bool is_lib_type(const std::string& t) { return lib_types.contains(t); }
+inline bool is_lib_type(const std::string& t) { return lib_types.contains(strip_type_const(t)); }
 
 inline bool lib_is_a(std::string from, const std::string& to)
 {
@@ -151,18 +162,25 @@ inline std::string pointee(const std::string& t)
     return t.substr(0, t.size() - 1);
 }
 
+inline bool is_const_pointee(const std::string& t)
+{
+    return is_pointer(t) && is_const_qualified(pointee(t));
+}
+
 inline bool is_unsigned(const std::string& t)
 {
-    return t == "unint" || t == "unshort" || t == "unlong" || t == "unchar";
+    std::string b = strip_type_const(t);
+    return b == "unint" || b == "unshort" || b == "unlong" || b == "unchar";
 }
 
 inline std::string signed_of(const std::string& t)
 {
-    if (t == "unint")   return "int";
-    if (t == "unshort") return "short";
-    if (t == "unlong")  return "long";
-    if (t == "unchar")  return "char";
-    return t;
+    std::string b = strip_type_const(t);
+    if (b == "unint")   return "int";
+    if (b == "unshort") return "short";
+    if (b == "unlong")  return "long";
+    if (b == "unchar")  return "char";
+    return b;
 }
 
 struct EnumInfo
@@ -180,4 +198,4 @@ struct EnumInfo
 
 inline std::unordered_set<std::string> enum_names;
 inline std::unordered_map<std::string, EnumInfo> enum_table;
-inline bool is_enum(const std::string& t) { return enum_names.contains(t); }
+inline bool is_enum(const std::string& t) { return enum_names.contains(strip_type_const(t)); }

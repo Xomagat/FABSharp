@@ -3,6 +3,7 @@
 //
 
 #pragma once
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -55,10 +56,49 @@ public:
             b.CreateStore(v, p);
         }
 
+        // Mark as an owned heap allocation so RAII can clean it up and so
+        // double/invalid deletes can be diagnosed.
+        ctx.owned_values.insert(p);
         return tag(ctx, p, type + "*");
     }
 
     std::string to_str() const override { return "new " + type; }
+};
+
+// `new T[n]` allocates zero-initialized heap storage for n elements and
+// returns an owning T* that can be indexed or deleted with `delete p`.
+class NewArrayExpression : public Expression
+{
+private:
+    std::string type;
+    std::unique_ptr<Expression> count;
+
+public:
+    NewArrayExpression(std::string t, std::unique_ptr<Expression> n)
+        : type(std::move(t)), count(std::move(n)) {}
+
+    llvm::Value* codegen(CodegenContext& ctx) const override
+    {
+        auto& b = ctx.builder;
+        llvm::Type* et = type_to_llvm(type, b);
+        uint64_t esize = ctx.module.getDataLayout().getTypeAllocSize(et);
+        if (esize == 0) esize = 1;
+
+        llvm::Value* n = coerceToType(count->codegen(ctx), b.getInt64Ty(), b);
+        emit_fail_if(ctx, b.CreateICmpSLT(n, b.getInt64(0)), "Array size cannot be negative");
+        uint64_t max_elems = (uint64_t)std::numeric_limits<int64_t>::max() / esize;
+        emit_fail_if(ctx, b.CreateICmpUGT(n, b.getInt64((int64_t)max_elems)), "Array is too large");
+
+        llvm::Value* bytes = b.CreateMul(n, b.getInt64((int64_t)esize), "array.bytes");
+        auto fn = ctx.module.getOrInsertFunction("fab_ptr_new",
+            llvm::FunctionType::get(b.getPtrTy(), {b.getInt64Ty()}, false));
+        llvm::Value* p = b.CreateCall(fn, {bytes});
+
+        ctx.owned_values.insert(p);
+        return tag(ctx, p, type + "*");
+    }
+
+    std::string to_str() const override { return "new " + type + "[...]"; }
 };
 
 class SizeOfExpression : public Expression

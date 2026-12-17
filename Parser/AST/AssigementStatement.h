@@ -96,7 +96,7 @@ inline bool is_container(const std::string& t)
     return t.starts_with("list<") || t.starts_with("dict<") || t.starts_with("set<");
 }
 
-inline bool is_class(const std::string& t) { return class_names.contains(t); }
+inline bool is_class(const std::string& t) { return class_names.contains(strip_type_const(t)); }
 
 inline bool is_rc_type(const std::string& t) { return is_class(t) && !is_struct(t); }
 
@@ -435,8 +435,9 @@ inline void emit_free_container(CodegenContext& ctx, llvm::Value* v, const std::
     b.CreateCall(fn, {v});
 }
 
-inline llvm::Type* type_to_llvm(const std::string& type, llvm::IRBuilder<>& builder)
+inline llvm::Type* type_to_llvm(std::string type, llvm::IRBuilder<>& builder)
 {
+    type = strip_type_const(type);
     if (is_pointer(type))
     {
         type_to_llvm(pointee(type), builder);   // validate the pointee type
@@ -618,6 +619,16 @@ inline void check_class_assign(CodegenContext& ctx, llvm::Value* v, const std::s
     throw std::runtime_error(msg);
 }
 
+inline void check_ptr_const_assign(CodegenContext& ctx, llvm::Value* v, const std::string& target)
+{
+    if (!is_pointer(target)) return;
+    std::string src = type_of(ctx, v);
+    if (!is_pointer(src)) return;
+    if (is_const_pointee(src) && !is_const_pointee(target))
+        throw std::runtime_error("Cannot convert '" + src + "' to '" + target
+                                 + "': it would discard const");
+}
+
 inline bool has_callable(const std::unordered_map<std::string, MethodInfo>& table,
                          const std::string& name, size_t argc, bool named)
 {
@@ -668,10 +679,28 @@ inline void emit_free_lib(CodegenContext& ctx, llvm::Value* v, const std::string
     b.CreateCall(fn, {v});
 }
 
+inline bool is_raw_ptr_type(const std::string& t)
+{
+    return is_pointer(t) && !is_rc_type(pointee(t));
+}
+
 inline bool is_raii_type(const std::string& t)
 {
     if (is_struct(t)) return false;
+    // Raw pointers (new T / &x) are tracked with an ownership flag so owned
+    // heap pointers are freed automatically and invalid frees are diagnosed.
+    if (is_raw_ptr_type(t)) return true;
     return is_class(t) || is_container(t) || (is_lib_type(t) && !lib_free_symbol(t).empty());
+}
+
+inline void emit_ptr_delete_checked(CodegenContext& ctx, llvm::Value* v, const std::string& msg)
+{
+    auto& b = ctx.builder;
+    auto fn = ctx.module.getOrInsertFunction("fab_ptr_delete",
+        llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy()}, false));
+    if (auto* f = llvm::dyn_cast<llvm::Function>(fn.getCallee())) f->setDoesNotThrow();
+    auto* r = b.CreateCall(fn, {v});
+    emit_fail_if(ctx, b.CreateICmpEQ(r, b.getInt32(0)), msg);
 }
 
 inline void emit_destroy_value(CodegenContext& ctx, llvm::Value* v, const std::string& type)
@@ -683,6 +712,31 @@ inline void emit_destroy_value(CodegenContext& ctx, llvm::Value* v, const std::s
         emit_free_lib(ctx, v, type);
     else if (is_class(type) && !is_struct(type))
         emit_release(ctx, v);
+    else if (is_pointer(type))
+        emit_ptr_delete_checked(ctx, v, "Invalid delete: pointer is not an owned heap pointer (or was already deleted)");
+}
+
+inline llvm::Type* pointee_llvm(CodegenContext& ctx, const std::string& t)
+{
+    if (!is_pointer(t))
+        throw std::runtime_error("Type '" + t + "' is not a pointer");
+    std::string pt = strip_type_const(pointee(t));
+    if (pt == "void")
+        throw std::runtime_error("Arithmetic on 'void*' is not allowed: its pointed-to type is unknown");
+    return type_to_llvm(pt, ctx.builder);
+}
+
+// Shared GEP helper for pointer arithmetic and indexing. The index is always
+// scaled by the pointed-to type; no bounds checks are performed because raw
+// pointers may point into buffers of unknown length.
+inline llvm::Value* emit_ptr_gep(CodegenContext& ctx, llvm::Value* ptr,
+                                 const std::string& ptr_type, llvm::Value* idx,
+                                 const char* name)
+{
+    emit_null_check(ctx, ptr, "Null pointer dereference");
+    llvm::Type* et = pointee_llvm(ctx, ptr_type);
+    llvm::Value* i64 = coerceToType(idx, ctx.builder.getInt64Ty(), ctx.builder);
+    return ctx.builder.CreateGEP(et, ptr, i64, name);
 }
 
 inline llvm::AllocaInst* raii_entry_init(CodegenContext& ctx, llvm::Type* ty,
@@ -757,7 +811,11 @@ inline void raii_register(CodegenContext& ctx, llvm::AllocaInst* slot,
 inline void adopt_fresh(CodegenContext& ctx, llvm::Value* v, const std::string& type)
 {
     ctx.owned_values.insert(v);
-    if (!is_rc_type(type)) return;
+    // Track temporaries that need cleanup (RC objects and owning raw pointers).
+    // Non-pointer RAII types (containers/lib handles) are handled by statement
+    // codegen paths that create explicit slots; raw pointers need temp tracking
+    // so `new T(...)` as an expression doesn't leak.
+    if (!(is_rc_type(type) || is_raw_ptr_type(type))) return;
     auto& b = ctx.builder;
     bool vol = ctx.volatile_locals || !ctx.try_collectors.empty();
     auto* slot = raii_entry_init(ctx, b.getPtrTy(), "tmp", llvm::ConstantPointerNull::get(b.getPtrTy()));
@@ -893,6 +951,7 @@ private:
         else
             val = init_value(ctx, type, type_to_llvm(type, b));
 
+        check_ptr_const_assign(ctx, val, real);
         llvm::Type* lt = type_to_llvm(real, b);
         auto* gv = new llvm::GlobalVariable(ctx.module, lt, false, llvm::GlobalValue::InternalLinkage, llvm::Constant::getNullValue(lt), qn);
 
@@ -936,9 +995,13 @@ public:
             {
                 alloc = raii_entry_init(context, b.getPtrTy(), name, llvm::ConstantPointerNull::get(b.getPtrTy()));
                 auto* own = raii_entry_init(context, b.getInt1Ty(), name + ".own", b.getFalse());
-                if (is_rc_type(real) && !claim_fresh(context, val)) emit_retain(context, val);
+                bool fresh = claim_fresh(context, val);
+                if (is_rc_type(real) && !fresh) emit_retain(context, val);
                 b.CreateStore(val, alloc)->setVolatile(vol);
-                b.CreateStore(b.getInt1(is_rc_type(real) || context.owned_values.contains(val)), own)->setVolatile(vol);
+                bool owns = is_rc_type(real) || fresh || context.owned_values.contains(val);
+                // For raw pointers, only values produced by `new` (marked owned) are
+                // deletable. Addresses like &x are stored but not owned.
+                b.CreateStore(b.getInt1(owns), own)->setVolatile(vol);
                 context.var_owned[name] = own;
                 raii_register(context, alloc, own, real);
             }
@@ -1016,6 +1079,7 @@ public:
             {
                 check_enum_assign(context, val, vt);
                 check_class_assign(context, val, vt);
+                check_ptr_const_assign(context, val, vt);
             }
             val = coerceToType(val, it->second->getAllocatedType(), context.builder);
 
@@ -1036,8 +1100,9 @@ public:
                 auto& b = context.builder;
                 std::string src_name = expression->var_name();
                 if (src_name == name) return;
+                bool fresh = claim_fresh(context, val);
                 llvm::Value* new_own = b.getFalse();
-                if (context.owned_values.contains(val))
+                if (fresh || context.owned_values.contains(val))
                     new_own = b.getTrue();
                 else
                 {
@@ -1047,9 +1112,12 @@ public:
                         auto soit = context.var_owned.find(src_name);
                         if (sit != context.variables.end() && soit != context.var_owned.end())
                         {
+                            // Move ownership when assigning from another tracked slot.
+                            // For raw pointers this prevents double-free of `new`-owned
+                            // pointers; for borrowed (&x) pointers ownership stays false.
                             int dst_d = raii_slot_depth(context, it->second);
                             int src_d = raii_slot_depth(context, sit->second);
-                            if (dst_d >= 0 && src_d > dst_d)
+                            if (dst_d >= 0 && (src_d > dst_d || is_raw_ptr_type(vt)))
                             {
                                 auto* ld = b.CreateLoad(b.getInt1Ty(), soit->second);
                                 ld->setVolatile(vol);
@@ -1065,28 +1133,10 @@ public:
                 return;
             }
 
-            if (is_pointer(vt) && !is_rc_type(pointee(vt)))
-            {
-                auto& b = context.builder;
-                auto* old_val = b.CreateLoad(b.getPtrTy(), it->second);
-                old_val->setVolatile(context.volatile_locals);
-
-                llvm::Function* fn_cur = b.GetInsertBlock()->getParent();
-                auto* freeBB = llvm::BasicBlock::Create(context.context, "ptr.free", fn_cur);
-                auto* contBB = llvm::BasicBlock::Create(context.context, "ptr.cont", fn_cur);
-
-                b.CreateCondBr(b.CreateICmpNE(old_val, val), freeBB, contBB);
-
-                b.SetInsertPoint(freeBB);
-                auto fn = context.module.getOrInsertFunction("fab_ptr_delete",
-                    llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy()}, false));
-                b.CreateCall(fn, {old_val});
-                b.CreateBr(contBB);
-
-                b.SetInsertPoint(contBB);
-            }
-
-
+            // Raw pointers are managed via the same RAII ownership flag as other
+            // owning types. This makes '&x' (non-owning) safe to assign and
+            // ensures 'new T(...)' pointers are freed on reassignment/scope exit.
+            raii_release_expr(context, *expression);
             context.builder.CreateStore(val, it->second)->setVolatile(context.volatile_locals);
             return;
         }
@@ -1134,6 +1184,7 @@ public:
                 val = expression->codegen_expected(context, type);
                 check_enum_assign(context, val, type);
                 check_class_assign(context, val, type);
+                check_ptr_const_assign(context, val, type);
             }
 
             val = coerceToType(val, llvmType, b);

@@ -26,9 +26,26 @@ public:
             throw std::runtime_error("Cannot dereference a value of type '" + t + "': it is not a pointer");
         emit_null_check(ctx, ptr, "Null pointer dereference");
         pointee_out = pointee(t);
-        if (pointee_out == "void")
+        if (strip_type_const(pointee_out) == "void")
             throw std::runtime_error("Cannot dereference a 'void*' pointer: its pointed-to type is unknown");
         return ptr;
+    }
+
+    bool borrows_local(CodegenContext& ctx) const override
+    {
+        if (op != '&') return false;
+        std::string n = expr->var_name();
+        if (!n.empty() && ctx.variables.contains(n)) return true;
+        return expr->borrows_local(ctx);
+    }
+
+    bool is_const_lvalue(CodegenContext& ctx) const override
+    {
+        if (op != '*') return false;
+        std::string n = expr->var_name();
+        if (n.empty()) return false;
+        auto it = ctx.var_types.find(n);
+        return it != ctx.var_types.end() && is_const_pointee(it->second);
     }
 
     // '*p' is an lvalue: its address is the pointer value itself. A class is
@@ -51,11 +68,12 @@ public:
         {
             std::string t;
             llvm::Value* ptr = checked_ptr(ctx, t);
-            if (is_rc_type(t)) return tag(ctx, ptr, t);
+            std::string vt = strip_type_const(t);
+            if (is_rc_type(vt)) return tag(ctx, ptr, vt);
 
-            auto* v = ctx.builder.CreateLoad(type_to_llvm(t, ctx.builder), ptr);
+            auto* v = ctx.builder.CreateLoad(type_to_llvm(vt, ctx.builder), ptr);
             v->setVolatile(ctx.volatile_locals);
-            return tag(ctx, v, t);
+            return tag(ctx, v, vt);
         }
 
         if (op == '&')

@@ -31,6 +31,13 @@ public:
 
     virtual std::string var_name() const { return ""; }
 
+    // True when the expression takes the address of storage owned by a local
+    // variable. Used by `return` to reject pointers that would dangle.
+    virtual bool borrows_local(CodegenContext&) const { return false; }
+
+    // True when the lvalue refers to a const pointee (`*p` for `const T*`).
+    virtual bool is_const_lvalue(CodegenContext&) const { return false; }
+
     virtual std::string to_str() const = 0;
 
     virtual bool needs_type_context() const { return is_null_literal(); }
@@ -55,5 +62,7 @@ public:
     bool is_null_literal() const override       { return e->is_null_literal(); }
     bool needs_type_context() const override    { return e->needs_type_context(); }
     std::string var_name() const override       { return e->var_name(); }
+    bool borrows_local(CodegenContext& c) const override { return e->borrows_local(c); }
+    bool is_const_lvalue(CodegenContext& c) const override { return e->is_const_lvalue(c); }
     std::string to_str() const override         { return e->to_str(); }
 };
