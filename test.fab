@@ -1,59 +1,6 @@
-﻿struct Point
-{
-    int x;
-    int y;
-}
-
-define sum_first(int* p, int n) -> int
-{
-    int i = 0;
-    int s = 0;
-    while (i < n)
-    {
-        s = s + p[i];
-        i++;
-    }
-    return s;
-}
+﻿use t;
 
 define main() -> int
 {
-    // new / deref / write through pointer
-    int* p = new int(7);
-    writeln *p;
-    *p = 9;
-    writeln *p;
-
-    // new T[n], indexing, pointer arithmetic, difference, comparisons
-    int* arr = new int[4];
-    arr[0] = 10;
-    arr[1] = 20;
-    arr[2] = 30;
-    arr[3] = 40;
-    writeln sum_first(arr, 4);
-    writeln *(arr + 2);
-    writeln (arr + 3) - arr;
-    writeln arr != null;
-    writeln arr < arr + 1;
-
-    // address-of local + arrow field access/write
-    Point pt = Point(1, 2);
-    Point* pp = &pt;
-    writeln pp->x;
-    pp->y = 99;
-    writeln pt.y;
-
-    delete p;
-    delete arr;
-
-    // delete nulls the pointer slot; it can be reused
-    int* q = new int(5);
-    delete q;
-    writeln q == null;
-    q = new int(6);
-    writeln *q;
-    delete q;
-
-    writeln "ok";
-    return 0;
+    writeln sum(12, 12);
 }

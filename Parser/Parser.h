@@ -64,6 +64,7 @@ private:
 
     std::filesystem::path base_dir;
     std::filesystem::path exe_dir;
+    std::vector<std::string> manifests;
 
     std::vector<std::unique_ptr<Statement>> pending_imports;
 
@@ -141,7 +142,7 @@ private:
 
 public:
     Parser(std::vector<Token> tokens, std::filesystem::path base_dir,
-           std::filesystem::path exe_dir);
+           std::filesystem::path exe_dir, std::vector<std::string> manifests);
 
     std::vector<std::unique_ptr<Statement>> parse();
     bool wants_no_console() const { return no_console; }

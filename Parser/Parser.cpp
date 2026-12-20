@@ -4,8 +4,6 @@
 
 #include "Parser.h"
 
-// vars
-
 // funcs
 static void span_to_prev(SrcLoc& l, const std::vector<Token>& t, int pos)
 {
@@ -20,11 +18,13 @@ static bool is_member_name(token_type t)
         || t == token_type::WRITELN || t == token_type::INPUT_IN;
 }
 
-Parser::Parser(std::vector<Token> tokens, std::filesystem::path base_dir, std::filesystem::path exe_dir)
+Parser::Parser(std::vector<Token> tokens, std::filesystem::path base_dir, std::filesystem::path exe_dir, std::vector<std::string> manifests)
 {
     eof = Token(token_type::eof, "");
 
     this->tokens = tokens;
+
+    this->manifests = std::move(manifests);
 
     if (!tokens.empty()) { eof.loc = tokens.back().loc; eof.loc.col += eof.loc.len; eof.loc.len = 1; }
 
@@ -150,7 +150,24 @@ std::unique_ptr<Statement> Parser::statement_impl()
 
                 if (!loaded_libs.contains(name))
                 {
-                    auto manifest = exe_dir / "lib" / (name + ".manifest");
+                    std::filesystem::path manifest;
+
+                    for (const auto& m : manifests)
+                    {
+                        std::filesystem::path p = m;
+                        if (p.stem().string() == name || p.filename().string() == name || p.string() == name)
+                        {
+                            manifest = p;
+                            break;
+                        }
+                    }
+
+                    if (manifest.empty())
+                    {
+                        auto p = exe_dir / "lib" / (name + ".manifest");
+                        manifest = p;
+                    }
+
                     load_stdlib_manifest(manifest);
                     loaded_libs.insert(name);
                 }
@@ -957,6 +974,7 @@ std::unique_ptr<FunctionDefineStatement> Parser::define_function(bool qualified)
     std::vector<std::string> arg_name;
 
     std::vector<std::shared_ptr<Expression>> arg_def;
+    std::vector<std::string> arg_def_text;
     bool seen_def = false;
 
     while (!match(token_type::RPARENT))
@@ -965,9 +983,18 @@ std::unique_ptr<FunctionDefineStatement> Parser::define_function(bool qualified)
         arg_name.push_back(consume(token_type::WORDS).get_text());
 
         if (match(token_type::EQ))
+        {
+            size_t from = pos;
             arg_def.push_back(expression());
+            std::string raw;
+            for (size_t i = from; i < (size_t)pos; ++i) raw += tokens[i].get_text();
+            arg_def_text.push_back(raw);
+        }
         else
+        {
             arg_def.push_back(nullptr);
+            arg_def_text.push_back("");
+        }
         match(token_type::COMMA);
     }
 
@@ -979,6 +1006,7 @@ std::unique_ptr<FunctionDefineStatement> Parser::define_function(bool qualified)
 
     auto fn = std::make_unique<FunctionDefineStatement>(type, name, arg_type, arg_name, std::move(body));
     fn->set_defaults(std::move(arg_def));
+    fn->set_default_text(std::move(arg_def_text));
     fn->set_has_try(saw_try);
     return fn;
 }
@@ -1535,7 +1563,7 @@ std::unique_ptr<Expression> Parser::fstring(const std::string& raw)
             flush();
 
             auto toks = Lexer(code).tokenize();
-            Parser sub(toks, base_dir, exe_dir);
+            Parser sub(toks, base_dir, exe_dir, manifests);
             sub.file_id = file_id;
             sub.ns_stack = ns_stack;
             sub.usings   = usings;
@@ -1702,13 +1730,17 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
                     throw std::runtime_error("Manifest: const " + name + " has no value");
                 value = value.substr(b, e - b + 1);
 
-                stdlib_vars[name] = {"", type, value, true};
+                StdlibVarInfo cv{"", type, value, true};
+                stdlib_vars[qname] = cv;
+                if (qname != name && !stdlib_vars.contains(name)) stdlib_vars[name] = cv;
             }
             else
             {
                 std::string symbol, type;
                 iss >> symbol >> type;
-                stdlib_vars[name] = {symbol, type, "", false};
+                StdlibVarInfo vv{symbol, type, "", false};
+                stdlib_vars[qname] = vv;
+                if (qname != name && !stdlib_vars.contains(name)) stdlib_vars[name] = vv;
             }
             continue;
         }
@@ -1946,7 +1978,7 @@ std::vector<std::unique_ptr<Statement>> Parser::load_fab_module(const std::files
     std::string text = buffer.str();
     int fid = add_source(canonical, text);
     auto tokens = Lexer(text, fid).tokenize();
-    Parser module_parser(tokens, path.parent_path(), exe_dir);
+    Parser module_parser(tokens, path.parent_path(), exe_dir, manifests);
     module_parser.file_id = canonical;
 
     return module_parser.parse();

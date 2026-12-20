@@ -131,5 +131,8 @@ struct CodegenContext
     std::unordered_map<std::string, llvm::AllocaInst*> var_owned;
     std::unordered_set<llvm::Value*> owned_values;
     std::vector<std::vector<ScopeVar>*> try_collectors;
+
+    // Library build (.fab -> .obj -> .lib): export functions and emit no main.
+    bool lib_mode = false;
 };
 

@@ -98,6 +98,7 @@ private:
     std::vector<std::string> arg_types;
     std::shared_ptr<Statement> body;
     std::vector<std::shared_ptr<Expression>> defaults;
+    std::vector<std::string> default_text;   // source text for generated manifests
     bool has_try = false;
 
 public:
@@ -106,6 +107,8 @@ public:
 
     void set_defaults(std::vector<std::shared_ptr<Expression>> d) { defaults = std::move(d); }
     auto get_defaults() const { return defaults; }
+    void set_default_text(std::vector<std::string> d) { default_text = std::move(d); }
+    const std::vector<std::string>& get_default_text() const { return default_text; }
     void set_has_try(bool ht) { has_try = ht; }
     bool get_has_try() const { return has_try; }
 
@@ -137,10 +140,11 @@ public:
                 type_to_llvm(type, context.builder), param_types, false);
         }
 
+        auto linkage = (context.lib_mode || is_main)
+            ? llvm::Function::ExternalLinkage : llvm::Function::InternalLinkage;
+
         llvm::Function* function = llvm::Function::Create(
-            fn_type,
-            is_main ? llvm::Function::ExternalLinkage : llvm::Function::InternalLinkage,
-            name, context.module);
+            fn_type, linkage, name, context.module);
         function->addFnAttr(llvm::Attribute::NoUnwind);
 
         context.functions[mangle_name(name, arg_types)] = function;
@@ -241,7 +245,7 @@ public:
             }
         }
 
-        if (name == "main" && context.init_fn)
+        if (is_main && context.init_fn)
             context.builder.CreateCall(context.init_fn);
 
         context.volatile_locals = has_try;
@@ -269,12 +273,12 @@ public:
         else                   context.builder.ClearInsertionPoint();
     }
 
-    std::string get_type()
+    const std::string& get_type() const
     {
         return type;
     }
 
-    std::vector<std::string> get_arg_types()
+    const std::vector<std::string>& get_arg_types() const
     {
         return arg_types;
     }

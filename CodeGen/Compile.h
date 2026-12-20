@@ -34,6 +34,10 @@ struct CompileOptions
     std::string asm_path;             // не пусто -> записать .s
     bool skip_obj = false;            // не писать объектный файл
     bool verbose  = false;
+
+    // Режим библиотеки: без main, функции экспортируются под своими именами.
+    bool lib_mode = false;
+    std::string manifest_path;        // не пусто -> записать манифест экспортируемых функций
 };
 
 void compile(std::vector<std::unique_ptr<Statement>>& statements,

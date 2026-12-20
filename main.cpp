@@ -104,6 +104,9 @@ struct CliOptions
     CompileOptions co;
 };
 
+std::vector<std::string> libs;
+std::vector<std::string> manifests;
+
 #ifdef _WIN32
 // Win32 GUI functions live in user32.lib (Windows SDK). Find it at compile time
 // so the compiler works both from a plain shell and from a VS developer prompt.
@@ -157,6 +160,9 @@ void info()
         << "  -r, --run         run the program after build\n"
         << "  --keep-obj        keep the object file after linking\n"
         << "  --cpu=<name>      target CPU (default x86-64-v3)\n"
+        << "  --lib=<file>      add a .obj/.lib (or .a) to the link\n"
+        << "  --MFT=<file>      load an external .manifest for `use`\n"
+        << "  --emit-manifest=<file>  write exported function manifest (with -c)\n"
         << "  -V, --verbose     print build stages\n";
 }
 
@@ -187,6 +193,9 @@ int parse_args(int argc, char** argv, CliOptions& o)
         else if (a == "--keep-obj")  o.keep_obj = true;
         else if (a == "-V" || a == "--verbose") o.verbose = o.co.verbose = true;
         else if (a.starts_with("--cpu=")) o.co.cpu = a.substr(6);
+        else if (a.starts_with("--emit-manifest=")) o.co.manifest_path = a.substr(16);
+        else if (a.starts_with("--lib=")) libs.push_back(a.substr(6));
+        else if (a.starts_with("--MFT=")) manifests.push_back(a.substr(6));
         else if (a.starts_with("-") && a.size() > 1)
         {
             std::cout << "Unknown option: " << a << " (try --help)" << std::endl;
@@ -240,10 +249,16 @@ int main(int argc, char** argv)
         fs::path in_path = o.input;
         fs::path stem    = in_path;  stem.replace_extension("");
 
+        if (!o.co.manifest_path.empty() && !o.compile_only)
+            throw std::runtime_error("--emit-manifest requires -c!");
+        // `-c` is the normal way to build reusable objects and libraries:
+        // no generated main, functions exported under their source names.
+        o.co.lib_mode = o.compile_only;
+
         if (o.verbose) std::cout << "[fab] lexing + parsing " << in_path << "\n";
         int fid = add_source(in_path.string(), input);
         auto tokens = Lexer(input, fid).tokenize();
-        Parser parser(tokens, in_path.parent_path(), get_executable_dir());
+        Parser parser(tokens, in_path.parent_path(), get_executable_dir(), manifests);
         auto statements = parser.parse();
         o.gui_subsystem = o.gui_subsystem || parser.wants_no_console();
         if (!g_diags.empty()) { print_all_diags(); return 1; }
@@ -262,13 +277,36 @@ int main(int argc, char** argv)
         std::string objFile = in_path.string() + obj_ext;
         std::string exeFile = o.output.empty() ? stem.string() + exe_ext : o.output;
 
+        fs::path out_path = o.output.empty() ? fs::path(objFile) : fs::path(o.output);
+        bool archive_output = o.compile_only
+            && (out_path.extension() == ".lib" || out_path.extension() == ".a");
+
         bool only_text = (o.emit_asm || o.emit_llvm) && !o.compile_only;
 
         if (o.emit_llvm) o.co.ir_path  = (only_text && !o.emit_asm && !o.output.empty()) ? o.output : stem.string() + ".ll";
         if (o.emit_asm)  o.co.asm_path = (only_text && !o.emit_llvm && !o.output.empty()) ? o.output : stem.string() + ".s";
         o.co.skip_obj = only_text;
 
-        if (o.compile_only && !o.output.empty()) objFile = o.output;
+        if (o.compile_only)
+        {
+            if (archive_output)
+            {
+                fs::path tmp = out_path;
+                tmp.replace_extension(obj_ext);
+                objFile = tmp.string();
+            }
+            else if (!o.output.empty())
+            {
+                objFile = o.output;
+            }
+
+            if (o.co.manifest_path.empty())
+            {
+                fs::path manifest = out_path;
+                manifest.replace_extension(".manifest");
+                o.co.manifest_path = manifest.string();
+            }
+        }
 
         if (o.verbose) std::cout << "[fab] generating code (-O" << o.co.opt_level << ")\n";
         compile(statements, objFile, o.co);
@@ -280,13 +318,42 @@ int main(int argc, char** argv)
             std::cout << "Success!" << std::endl;
             return 0;
         }
-        if (o.compile_only)
-        {
-            std::cout << "Success! Object file: " << objFile << std::endl;
-            return 0;
-        }
 
         auto exe = get_executable_dir();
+
+        if (o.compile_only)
+        {
+            if (archive_output)
+            {
+                std::vector<std::string> ar_args;
+#ifdef _WIN32
+                ar_args = {(exe / "tools" / "lar.exe").string(), "r", o.output, objFile};
+#else
+                ar_args = {"ar", "rcs", o.output, objFile};
+#endif
+                if (o.verbose)
+                {
+                    std::cout << "[fab] archiving: ";
+                    for (const auto& a : ar_args) std::cout << a << ' ';
+                    std::cout << "\n";
+                }
+                if (run_process(ar_args) != 0)
+                    throw std::runtime_error("Cannot create library '" + o.output + "'!");
+                if (!o.keep_obj)
+                {
+                    std::error_code ec;
+                    fs::remove(objFile, ec);
+                }
+                std::cout << "Success! Library: " << o.output
+                          << " (manifest: " << o.co.manifest_path << ")" << std::endl;
+            }
+            else
+            {
+                std::cout << "Success! Object file: " << objFile
+                          << " (manifest: " << o.co.manifest_path << ")" << std::endl;
+            }
+            return 0;
+        }
         auto tl  = exe / "tools";
         std::vector<std::string> link_args;
 
@@ -315,6 +382,7 @@ int main(int argc, char** argv)
         link_args.push_back((glib / "libc.a").string());
         link_args.push_back((glib / "libgcc.a").string());
         link_args.push_back((glib / "libgcc_eh.a").string());
+        for (auto& f : libs) link_args.push_back(f);
         link_args.push_back("--end-group");
         link_args.push_back((glib / "crtn.o").string());
         link_args.push_back("-o");
@@ -343,6 +411,7 @@ int main(int argc, char** argv)
         }
         link_args.push_back("/LIBPATH:" + (exe / "lib").string());
         link_args.push_back("fabstd.lib");
+        for (auto& f : libs) link_args.push_back(f);
 #endif
 
         if (o.verbose)
