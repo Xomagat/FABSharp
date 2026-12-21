@@ -9,6 +9,7 @@
 #include <filesystem>
 
 #include "Parser/Lexer.h"
+#include "Parser/Preprocessor.h"
 #include "Parser/Parser.h"
 
 #include "CodeGen/Compile.h"
@@ -101,6 +102,8 @@ struct CliOptions
     bool keep_obj     = false;
     bool verbose      = false;
     bool gui_subsystem = false;
+    std::vector<std::string> defines;
+    std::vector<std::string> undefines;
     CompileOptions co;
 };
 
@@ -162,6 +165,8 @@ void info()
         << "  --cpu=<name>      target CPU (default x86-64-v3)\n"
         << "  --lib=<file>      add a .obj/.lib (or .a) to the link\n"
         << "  --MFT=<file>      load an external .manifest for `use`\n"
+        << "  -DNAME[=value]    define a macro (default value: 1)\n"
+        << "  -UNAME            undefine a macro\n"
         << "  --emit-manifest=<file>  write exported function manifest (with -c)\n"
         << "  -V, --verbose     print build stages\n";
 }
@@ -196,6 +201,18 @@ int parse_args(int argc, char** argv, CliOptions& o)
         else if (a.starts_with("--emit-manifest=")) o.co.manifest_path = a.substr(16);
         else if (a.starts_with("--lib=")) libs.push_back(a.substr(6));
         else if (a.starts_with("--MFT=")) manifests.push_back(a.substr(6));
+        else if (a == "-D")
+        {
+            if (i + 1 >= argc) { std::cout << "Option -D needs a macro name!" << std::endl; return 2; }
+            o.defines.push_back(argv[++i]);
+        }
+        else if (a.starts_with("-D")) o.defines.push_back(a.substr(2));
+        else if (a == "-U")
+        {
+            if (i + 1 >= argc) { std::cout << "Option -U needs a macro name!" << std::endl; return 2; }
+            o.undefines.push_back(argv[++i]);
+        }
+        else if (a.starts_with("-U")) o.undefines.push_back(a.substr(2));
         else if (a.starts_with("-") && a.size() > 1)
         {
             std::cout << "Unknown option: " << a << " (try --help)" << std::endl;
@@ -251,14 +268,19 @@ int main(int argc, char** argv)
 
         if (!o.co.manifest_path.empty() && !o.compile_only)
             throw std::runtime_error("--emit-manifest requires -c!");
-        // `-c` is the normal way to build reusable objects and libraries:
-        // no generated main, functions exported under their source names.
         o.co.lib_mode = o.compile_only;
 
         if (o.verbose) std::cout << "[fab] lexing + parsing " << in_path << "\n";
         int fid = add_source(in_path.string(), input);
-        auto tokens = Lexer(input, fid).tokenize();
-        Parser parser(tokens, in_path.parent_path(), get_executable_dir(), manifests);
+
+        std::vector<std::string> builtin_defines = o.defines;
+        builtin_defines.insert(builtin_defines.begin(), {"__FAB__=1", "__FAB_VERSION__=\"" VERSION "\""});
+        Preprocessor pp(fid, builtin_defines, o.undefines);
+        PPSource src = pp.process(input, fid);
+
+        auto tokens = Lexer(src.text, fid).tokenize();
+        pp.remap(tokens, src);
+        Parser parser(tokens, in_path.parent_path(), get_executable_dir(), manifests, &pp);
         auto statements = parser.parse();
         o.gui_subsystem = o.gui_subsystem || parser.wants_no_console();
         if (!g_diags.empty()) { print_all_diags(); return 1; }

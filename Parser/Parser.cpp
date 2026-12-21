@@ -18,13 +18,15 @@ static bool is_member_name(token_type t)
         || t == token_type::WRITELN || t == token_type::INPUT_IN;
 }
 
-Parser::Parser(std::vector<Token> tokens, std::filesystem::path base_dir, std::filesystem::path exe_dir, std::vector<std::string> manifests)
+Parser::Parser(std::vector<Token> tokens, std::filesystem::path base_dir, std::filesystem::path exe_dir,
+               std::vector<std::string> manifests, Preprocessor* pp)
 {
     eof = Token(token_type::eof, "");
 
     this->tokens = tokens;
 
     this->manifests = std::move(manifests);
+    this->pp = pp;
 
     if (!tokens.empty()) { eof.loc = tokens.back().loc; eof.loc.col += eof.loc.len; eof.loc.len = 1; }
 
@@ -1977,8 +1979,12 @@ std::vector<std::unique_ptr<Statement>> Parser::load_fab_module(const std::files
 
     std::string text = buffer.str();
     int fid = add_source(canonical, text);
-    auto tokens = Lexer(text, fid).tokenize();
-    Parser module_parser(tokens, path.parent_path(), exe_dir, manifests);
+
+    PPSource ps = pp ? pp->process(text, fid) : PPSource{text, {}};
+    auto tokens = Lexer(ps.text, fid).tokenize();
+    if (pp) pp->remap(tokens, ps);
+
+    Parser module_parser(tokens, path.parent_path(), exe_dir, manifests, pp);
     module_parser.file_id = canonical;
 
     return module_parser.parse();

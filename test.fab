@@ -1,6 +1,34 @@
-﻿use t;
+﻿#define ANSWER 42
+#define ADD(a, b) ((a) + (b))
+#define TWICE(x) ADD(x, x)
+#define GREET(name) writeln "hello, " + name
+#define STR(x) #x
+#define CAT(a, b) a ## b
+#define HERE __LINE__
+
+#ifdef DEBUG
+#define MODE "debug"
+#else
+#define MODE "release"
+#endif
+
+#ifdef _win32
+#define PLATFORM "windows"
+#else
+#define PLATFORM "other"
+#endif
 
 define main() -> int
 {
-    writeln sum(12, 12);
+    writeln ANSWER;
+    writeln ADD(2, 3);
+    writeln TWICE(21);
+    GREET("world");
+    writeln STR(raw_token);
+    writeln CAT(12, 34);
+    writeln MODE;
+    writeln HERE;
+    writeln PLATFORM;
+    writeln __FAB_VERSION__;
+    return 0;
 }

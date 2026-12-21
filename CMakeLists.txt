@@ -34,6 +34,8 @@ add_definitions(${LLVM_DEFINITIONS})
 add_executable(fab main.cpp
         Parser/Lexer.cpp
         Parser/Lexer.h
+        Parser/Preprocessor.cpp
+        Parser/Preprocessor.h
         Parser/Token.cpp
         Parser/Token.h
         Parser/TokenType.h
