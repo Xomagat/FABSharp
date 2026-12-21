@@ -384,6 +384,7 @@ std::unique_ptr<Statement> Parser::statement_impl()
                 if (!match(token_type::SEMI)) throw std::runtime_error("You miss the ;");
                 return s;
             }
+            // asm("code", "constraints", args...);  (void statement, backward-compatible)
             if (get(0).get_text() == "asm" && get(1).get_type() == token_type::LPARENT)
             {
                 consume(token_type::WORDS); consume(token_type::LPARENT);
@@ -397,6 +398,14 @@ std::unique_ptr<Statement> Parser::statement_impl()
                 consume(token_type::RPARENT);
                 if (!match(token_type::SEMI)) throw std::runtime_error("You miss the ;");
                 return s;
+            }
+
+            // asm<type>(...) as a statement (result discarded)
+            if (get(0).get_text() == "asm" && get(1).get_type() == token_type::LT)
+            {
+                auto e = expression();
+                if (!match(token_type::SEMI)) throw std::runtime_error("You miss the ;");
+                return std::make_unique<FunctionStatement>(std::move(e));
             }
 
             auto t1 = get(len).get_type();
@@ -1313,6 +1322,42 @@ std::unique_ptr<Expression> Parser::primary_impl()
             parse_call_args([&](std::string n, std::unique_ptr<Expression> e)
                             { c->add_arg(std::move(n), std::move(e)); });
             return c;
+        }
+
+        // asm as expression:
+        //   asm<type>("code", "constraints", args...) -> returns a value
+        // Untyped asm("...") has no value and is only valid as a statement.
+        if (len == 1 && text == "asm" && (get(len).get_type() == token_type::LT || get(len).get_type() == token_type::LPARENT))
+        {
+            consume(token_type::WORDS);
+
+            std::string ret_type;
+            bool typed = false;
+            if (match(token_type::LT))
+            {
+                ret_type = parse_type();
+                consume(token_type::GT);
+                typed = true;
+            }
+
+            consume(token_type::LPARENT);
+            std::string code = consume(token_type::TEXT).get_text();
+            std::string cons;
+            if (match(token_type::COMMA))
+                cons = consume(token_type::TEXT).get_text();
+
+            if (typed)
+            {
+                auto e = std::make_unique<AsmExpression>(ret_type, code, cons);
+                while (match(token_type::COMMA)) e->add_arg(expression());
+                consume(token_type::RPARENT);
+                return e;
+            }
+
+            // Untyped asm has no value, so it is only valid as a statement.
+            while (match(token_type::COMMA)) (void)expression();
+            consume(token_type::RPARENT);
+            throw std::runtime_error("asm(...) returns no value. Use 'asm<type>(...)' to get a result, or use asm(...) as a statement.");
         }
 
         if (get(len).get_type() == token_type::LPARENT)

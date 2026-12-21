@@ -1,34 +1,10 @@
-﻿#define ANSWER 42
-#define ADD(a, b) ((a) + (b))
-#define TWICE(x) ADD(x, x)
-#define GREET(name) writeln "hello, " + name
-#define STR(x) #x
-#define CAT(a, b) a ## b
-#define HERE __LINE__
-
-#ifdef DEBUG
-#define MODE "debug"
-#else
-#define MODE "release"
-#endif
-
-#ifdef _win32
-#define PLATFORM "windows"
-#else
-#define PLATFORM "other"
-#endif
-
-define main() -> int
+﻿define main() -> int
 {
-    writeln ANSWER;
-    writeln ADD(2, 3);
-    writeln TWICE(21);
-    GREET("world");
-    writeln STR(raw_token);
-    writeln CAT(12, 34);
-    writeln MODE;
-    writeln HERE;
-    writeln PLATFORM;
-    writeln __FAB_VERSION__;
+    int x = asm<int>("movl $$42, $0", "=r");   // x == 42  ($$ means a literal $ in LLVM inline asm)
+    int y = asm<int>("lea 1($1), $0", "=r,r", x); // y == x + 1
+
+    writeln x;
+    writeln y;
+
     return 0;
 }

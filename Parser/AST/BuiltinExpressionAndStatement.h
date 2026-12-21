@@ -168,6 +168,42 @@ public:
     }
 };
 
+class AsmExpression : public Expression
+{
+    std::string ret_type_name;
+    std::string code, constraints;
+    std::vector<std::unique_ptr<Expression>> args;
+
+public:
+    AsmExpression(std::string ret_type_name, std::string c, std::string k)
+        : ret_type_name(std::move(ret_type_name)), code(std::move(c)), constraints(std::move(k)) {}
+
+    void add_arg(std::unique_ptr<Expression> a) { args.push_back(std::move(a)); }
+
+    llvm::Value* codegen(CodegenContext& ctx) const override
+    {
+        std::vector<llvm::Value*> vals;
+        std::vector<llvm::Type*> types;
+        for (auto& a : args)
+        {
+            vals.push_back(a->codegen(ctx));
+            types.push_back(vals.back()->getType());
+        }
+
+        llvm::Type* ret_ty = type_to_llvm(ret_type_name, ctx.builder);
+        auto* fty = llvm::FunctionType::get(ret_ty, types, false);
+        auto* ia  = llvm::InlineAsm::get(fty, code, constraints,
+                                         true,
+                                         false,
+                                         llvm::InlineAsm::AD_ATT);
+        llvm::Value* r = ctx.builder.CreateCall(fty, ia, vals);
+        ctx.value_types[r] = ret_type_name;
+        return r;
+    }
+
+    std::string to_str() const override { return "asm(" + ret_type_name + ", ...)"; }
+};
+
 class ToStrExpression : public Expression
 {
     std::unique_ptr<Expression> expr;
