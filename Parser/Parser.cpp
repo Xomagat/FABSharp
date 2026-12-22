@@ -451,10 +451,23 @@ std::unique_ptr<Statement> Parser::statement_impl()
 
 std::string Parser::parse_type()
 {
+    // Supports pointer/reference suffixes in type positions, e.g. int*, T&, const char*.
+    // `&` is tokenized as AMP; consuming it here is safe because parse_type() is only
+    // used where a type is expected.
+    auto consume_type_suffixes = [&](std::string& out)
+    {
+        while (true)
+        {
+            if (match(token_type::MULT)) { out += "*"; continue; }
+            if (match(token_type::AMP))  { out += "&"; continue; }
+            break;
+        }
+    };
+
     if (get(0).get_type() == token_type::WORDS && active_tparams.contains(get(0).get_text()))
     {
         std::string t = consume(token_type::WORDS).get_text();
-        while (match(token_type::MULT)) t += "*";
+        consume_type_suffixes(t);
         return t;
     }
 
@@ -471,7 +484,7 @@ std::string Parser::parse_type()
         if (!named.empty())
         {
             pos += len;
-            while (match(token_type::MULT)) named += "*";
+            consume_type_suffixes(named);
             return named;
         }
     }
@@ -509,8 +522,7 @@ std::string Parser::parse_type()
 
         t = "dict<" + k + "," + v + ">";
     }
-    while (match(token_type::MULT))
-        t += "*";
+    consume_type_suffixes(t);
     return t;
 }
 
@@ -597,8 +609,8 @@ std::unique_ptr<Statement> Parser::assigment_statement(bool no_semi)
     {
         consume(token_type::CONST);
         std::string type = parse_type();
-        // `const T* p` means "pointer to const T", not a const pointer slot.
-        if (is_pointer(type)) type = "const " + type;
+        // `const T* p` / `const T& r` means a const pointee/referent, not a const slot.
+        if (is_pointer(type) || is_reference(type)) type = "const " + type;
         std::string name = consume(token_type::WORDS).get_text();
         consume(token_type::EQ);
         std::unique_ptr<Expression> expr = expression();

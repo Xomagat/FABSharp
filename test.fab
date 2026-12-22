@@ -1,13 +1,35 @@
-﻿define s<T>(T a) -> string
+﻿define main() -> int
 {
-    if type(T) == "int"    return (a * a).to_str();
-    if type(T) == "char"   return a.repeat(10);
-    return a.to_str();
-}
+    int x = 10;
+    int& r = x;
 
-define main() -> int
-{
-    writeln s<int>(5);       // 25
-    writeln s<double>(2.5);  // 2.5
-    writeln s<char>('i');    // iiiiiiiiii
+    writeln x;
+    writeln r;
+
+    r = 20;
+    writeln x;
+    writeln r;
+
+    x = 30;
+    writeln x;
+    writeln r;
+
+    int y = 7;
+    r = y;
+    writeln x;
+    writeln y;
+
+    int& r2 = r;
+    r2 = 99;
+    writeln x;
+    writeln r;
+    writeln r2;
+
+    const int& cr = x;
+    writeln cr;
+
+    for (auto ch in "Hello, World!\n")
+        write ch;
+
+    return 0;
 }

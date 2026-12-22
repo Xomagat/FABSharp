@@ -31,8 +31,8 @@ inline std::unordered_set<std::string> namespace_names;
 
 inline std::unordered_set<std::string> struct_names;
 
-// A leading 'const ' qualifies the pointee (`const T*`), not the variable
-// itself. Strip it before looking types up in the various type tables.
+// A leading 'const ' qualifies the pointee (`const T*` / `const T&`), not the
+// variable itself. Strip it before looking types up in the various type tables.
 inline std::string strip_type_const(std::string t)
 {
     if (t.starts_with("const ")) t.erase(0, 6);
@@ -165,6 +165,22 @@ inline std::string pointee(const std::string& t)
 inline bool is_const_pointee(const std::string& t)
 {
     return is_pointer(t) && is_const_qualified(pointee(t));
+}
+
+inline bool is_reference(const std::string& t)
+{
+    return !t.empty() && t.back() == '&';
+}
+
+inline std::string referent(const std::string& t)
+{
+    if (!is_reference(t)) return "";
+    return t.substr(0, t.size() - 1);
+}
+
+inline bool is_const_referent(const std::string& t)
+{
+    return is_reference(t) && is_const_qualified(referent(t));
 }
 
 inline bool is_unsigned(const std::string& t)

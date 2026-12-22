@@ -438,6 +438,11 @@ inline void emit_free_container(CodegenContext& ctx, llvm::Value* v, const std::
 inline llvm::Type* type_to_llvm(std::string type, llvm::IRBuilder<>& builder)
 {
     type = strip_type_const(type);
+    if (is_reference(type))
+    {
+        type_to_llvm(referent(type), builder);   // validate the referent type
+        return builder.getPtrTy();
+    }
     if (is_pointer(type))
     {
         type_to_llvm(pointee(type), builder);   // validate the pointee type
@@ -931,6 +936,8 @@ private:
 
         auto& b = ctx.builder;
         if (type == "void") throw std::runtime_error("Cannot declare a variable of type 'void'!");
+        if (is_reference(type))
+            throw std::runtime_error("Global references are not supported yet!");
         std::string other = is_static ? qn : ctx.current_file + "::" + qn;
         if (ctx.globals.contains(other))
             throw std::runtime_error("Global '" + qn + "' is already defined (as "
@@ -1071,6 +1078,29 @@ public:
             }
 
             const std::string& vt = context.var_types[name];
+            if (is_reference(vt))
+            {
+                std::string ref_t;
+                auto* target = llvm::cast<llvm::LoadInst>(context.builder.CreateLoad(context.builder.getPtrTy(), it->second, name + ".ref"));
+                target->setVolatile(vol);
+                llvm::Value* val = expression->is_null_literal()
+                    ? llvm::Constant::getNullValue(type_to_llvm(referent(vt), context.builder))
+                    : expression->codegen_expected(context, referent(vt));
+                if (!expression->is_null_literal())
+                {
+                    check_enum_assign(context, val, referent(vt));
+                    check_class_assign(context, val, referent(vt));
+                    check_ptr_const_assign(context, val, referent(vt));
+                }
+                if (is_rc_type(referent(vt)))
+                {
+                    emit_store_ref(context, target, coerceToType(val, type_to_llvm(referent(vt), context.builder), context.builder));
+                    return;
+                }
+                raii_release_expr(context, *expression);
+                context.builder.CreateStore(coerceToType(val, type_to_llvm(referent(vt), context.builder), context.builder), target)->setVolatile(vol);
+                return;
+            }
             llvm::Value* val = expression->is_null_literal()
                 ? (is_container(vt) ? emit_container_new(context, vt)
                                     : llvm::Constant::getNullValue(it->second->getAllocatedType()))
@@ -1146,6 +1176,29 @@ public:
         bool raii = is_raii_type(type);
         llvm::AllocaInst* own = nullptr;
         llvm::AllocaInst* alloc = nullptr;
+
+        if (is_reference(type))
+        {
+            if (!expression)
+                throw std::runtime_error("Reference '" + name + "' must be initialized!");
+            std::string ref_t;
+            llvm::Value* addr = expression->codegen_addr(context, ref_t);
+            std::string want = referent(type);
+            if (!addr)
+                throw std::runtime_error("Cannot bind non-lvalue to reference '" + name + "' of type '" + type + "'");
+            if (strip_type_const(ref_t) != strip_type_const(want))
+                throw std::runtime_error("Cannot bind '" + ref_t + "' to reference of type '" + type + "'");
+            if (is_const_qualified(want) == false && is_const_qualified(ref_t))
+                throw std::runtime_error("Cannot bind const '" + ref_t + "' to non-const reference '" + type + "'");
+            alloc = entry_alloca(b, b.getPtrTy(), name);
+            b.CreateStore(addr, alloc)->setVolatile(context.volatile_locals);
+            context.var_owned.erase(name);
+            context.variables[name] = alloc;
+            context.var_types[name] = type;
+            if (is_const)
+                context.const_vars.insert(name);
+            return;
+        }
 
         if (raii)
         {

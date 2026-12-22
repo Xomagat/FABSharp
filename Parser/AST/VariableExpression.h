@@ -19,7 +19,18 @@ public:
     llvm::Value* codegen_addr(CodegenContext& ctx, std::string& type_out) const override
     {
         if (auto it = ctx.variables.find(name); it != ctx.variables.end())
-        { type_out = ctx.var_types[name]; return it->second; }
+        {
+            const std::string& vt = ctx.var_types[name];
+            if (is_reference(vt))
+            {
+                type_out = referent(vt);
+                auto* p = llvm::cast<llvm::LoadInst>(ctx.builder.CreateLoad(ctx.builder.getPtrTy(), it->second, name + ".ref"));
+                p->setVolatile(ctx.volatile_locals);
+                return p;
+            }
+            type_out = vt;
+            return it->second;
+        }
         std::string ft;
         if (auto* p = emit_this_field_ptr(ctx, name, ft)) { type_out = ft; return p; }
         if (auto* g = find_global(ctx, name)) { type_out = g->type; return g->gv; }
@@ -67,9 +78,26 @@ public:
         }
 
         llvm::AllocaInst* alloc = it->second;
+        const std::string& vt = context.var_types[name];
+        if (is_reference(vt))
+        {
+            std::string rt = referent(vt);
+            auto* addr = llvm::cast<llvm::LoadInst>(context.builder.CreateLoad(context.builder.getPtrTy(), alloc, name + ".ref"));
+            addr->setVolatile(context.volatile_locals);
+            if (is_struct(rt))
+            {
+                context.value_types[addr] = rt;
+                return addr;
+            }
+            auto* v = llvm::cast<llvm::LoadInst>(context.builder.CreateLoad(type_to_llvm(rt, context.builder), addr, name));
+            v->setVolatile(context.volatile_locals);
+            context.value_types[v] = rt;
+            return v;
+        }
+
         auto* v = context.builder.CreateLoad(alloc->getAllocatedType(), alloc, name);
         v->setVolatile(context.volatile_locals);
-        context.value_types[v] = context.var_types[name];
+        context.value_types[v] = vt;
         return v;
     }
 
