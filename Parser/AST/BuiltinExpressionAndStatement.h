@@ -127,12 +127,16 @@ public:
 class TypeOfExpression : public Expression
 {
     std::unique_ptr<Expression> expr;
+    std::string direct_type;
 
 public:
     explicit TypeOfExpression(std::unique_ptr<Expression> e) : expr(std::move(e)) {}
+    explicit TypeOfExpression(std::string t) : direct_type(std::move(t)) {}
 
     llvm::Value* codegen(CodegenContext& ctx) const override
     {
+        if (!direct_type.empty())
+            return ctx.builder.CreateGlobalStringPtr(direct_type);
         llvm::Value* v = expr->codegen(ctx);
         return ctx.builder.CreateGlobalStringPtr(type_of(ctx, v));
     }

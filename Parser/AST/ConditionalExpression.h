@@ -4,7 +4,11 @@
 
 #pragma once
 #include <memory>
+#include <optional>
 #include <string>
+
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/GlobalVariable.h>
 
 #include "AssigementStatement.h"
 #include "FunctionalExpression.h"
@@ -58,6 +62,33 @@ public:
         if (is_str(left) && is_str(right))
         {
             auto& b = ctx.builder;
+
+            // Both operands are compile-time string literals (e.g. type(T) == "int").
+            // Fold right away so `if` can discard the dead branch during codegen.
+            auto const_str = [](llvm::Value* v) -> std::optional<std::string> {
+                llvm::GlobalVariable* gv = llvm::dyn_cast<llvm::GlobalVariable>(v);
+                if (!gv)
+                {
+                    auto* ce = llvm::dyn_cast<llvm::ConstantExpr>(v);
+                    if (!ce || ce->getOpcode() != llvm::Instruction::GetElementPtr) return std::nullopt;
+                    gv = llvm::dyn_cast<llvm::GlobalVariable>(ce->getOperand(0));
+                }
+                if (!gv || !gv->hasInitializer()) return std::nullopt;
+                auto* arr = llvm::dyn_cast<llvm::ConstantDataArray>(gv->getInitializer());
+                if (!arr || !arr->isString()) return std::nullopt;
+                return arr->getAsString().str();
+            };
+            auto ls = const_str(left), rs = const_str(right);
+            if (ls && rs)
+            {
+                if (op == "==") return b.getInt1(*ls == *rs);
+                if (op == "!=") return b.getInt1(*ls != *rs);
+                if (op == "<")  return b.getInt1(*ls <  *rs);
+                if (op == ">")  return b.getInt1(*ls >  *rs);
+                if (op == "<=") return b.getInt1(*ls <= *rs);
+                if (op == ">=") return b.getInt1(*ls >= *rs);
+            }
+
             auto fn = ctx.module.getOrInsertFunction("fab_compare",
                 llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy(), b.getPtrTy()}, false));
             if (auto* f = llvm::dyn_cast<llvm::Function>(fn.getCallee())) rt_apply_attrs(f);

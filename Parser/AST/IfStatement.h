@@ -31,6 +31,30 @@ public:
 
         condVal = to_bool(condVal, context.builder);
 
+        // Compile-time constant condition (e.g. `if type(T) == "int"` in a
+        // template): generate only the taken branch so invalid operations in
+        // the dead branch never reach codegen.
+        if (auto* ci = llvm::dyn_cast<llvm::ConstantInt>(condVal))
+        {
+            llvm::Function* function = context.builder.GetInsertBlock()->getParent();
+            llvm::BasicBlock* takenBB = llvm::BasicBlock::Create(context.context, "if.const", function);
+            llvm::BasicBlock* mergeBB = llvm::BasicBlock::Create(context.context, "ifcont", function);
+            context.builder.CreateBr(takenBB);
+            context.builder.SetInsertPoint(takenBB);
+            if (ci->isZero())
+            {
+                if (else_statement) else_statement->codegen(context);
+            }
+            else
+            {
+                if_statement->codegen(context);
+            }
+            if (!context.builder.GetInsertBlock()->getTerminator())
+                context.builder.CreateBr(mergeBB);
+            context.builder.SetInsertPoint(mergeBB);
+            return;
+        }
+
         llvm::Function* function = context.builder.GetInsertBlock()->getParent();
 
         llvm::BasicBlock* thenBB = llvm::BasicBlock::Create(context.context, "then", function);

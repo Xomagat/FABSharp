@@ -1,10 +1,13 @@
-﻿define main() -> int
+﻿define s<T>(T a) -> string
 {
-    int x = asm<int>("movl $$42, $0", "=r");   // x == 42  ($$ means a literal $ in LLVM inline asm)
-    int y = asm<int>("lea 1($1), $0", "=r,r", x); // y == x + 1
+    if type(T) == "int"    return (a * a).to_str();
+    if type(T) == "char"   return a.repeat(10);
+    return a.to_str();
+}
 
-    writeln x;
-    writeln y;
-
-    return 0;
+define main() -> int
+{
+    writeln s<int>(5);       // 25
+    writeln s<double>(2.5);  // 2.5
+    writeln s<char>('i');    // iiiiiiiiii
 }

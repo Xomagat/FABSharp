@@ -11,6 +11,8 @@
 #include <fstream>
 #include <filesystem>
 #include <functional>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "AST/BinExpression.h"
 #include "AST/ConditionalExpression.h"
@@ -52,11 +54,26 @@
 #include "Token.h"
 #include "TokenType.h"
 
+struct TemplateDef
+{
+    std::vector<std::string> params;
+    std::vector<Token> tokens; // declaration tokens, self-contained for sub-parsers
+    std::string ns;
+    SrcLoc loc;
+};
+
 class Parser
 {
 private:
     Token eof;
     std::vector<Token> tokens;
+
+    std::unordered_map<std::string, TemplateDef> template_defs;
+    std::unordered_set<std::string> template_names;
+    std::unordered_set<std::string> active_tparams;
+    std::unordered_map<std::string, std::string> instantiated_names;
+    std::unordered_set<std::string> instantiating;
+    std::vector<std::unique_ptr<Statement>> template_instantiations;
 
     int pos;
     int size;
@@ -81,6 +98,10 @@ private:
     std::string resolve_class(const std::string& n) const { return resolve(class_names, n); }
     std::string resolve_enum(const std::string& n) const  { return resolve(enum_names, n); }
     std::string resolve_lib_type(const std::string& n) const;
+    std::string resolve_template(const std::string& n) const;
+    std::string instantiate_template(const std::string& full_name,
+                                     const std::vector<std::string>& targs,
+                                     const SrcLoc& call);
     int  chain_len(int at);
     std::string chain_text(int at, int len);
     bool at_decl();
@@ -109,7 +130,7 @@ private:
     std::unique_ptr<Statement> statement_or_block();
     std::unique_ptr<Statement> block();
 
-    std::unique_ptr<FunctionDefineStatement> define_function(bool qualified = true);
+    std::unique_ptr<FunctionDefineStatement> define_function(bool qualified = true, size_t stmt_begin = 0);
 
     std::unique_ptr<Expression> function();
     std::unique_ptr<Expression> expression();
@@ -149,6 +170,40 @@ public:
 
     std::vector<std::unique_ptr<Statement>> parse();
     bool wants_no_console() const { return no_console; }
+
+    // Used when re-parsing an instantiated template body.
+    void set_namespace(const std::string& ns)
+    {
+        if (ns.empty()) return;
+        size_t i = 0;
+        while (i < ns.size())
+        {
+            size_t j = ns.find("::", i);
+            if (j == std::string::npos) j = ns.size();
+            ns_stack.push_back(ns.substr(i, j - i));
+            i = j + 2;
+        }
+    }
+
+    void inherit_templates(const Parser& other)
+    {
+        template_defs        = other.template_defs;
+        template_names       = other.template_names;
+        instantiated_names   = other.instantiated_names;
+        instantiating        = other.instantiating;
+    }
+
+    void adopt_templates(Parser& other)
+    {
+        for (auto& [k, v] : other.template_defs) template_defs[k] = std::move(v);
+        template_names.insert(other.template_names.begin(), other.template_names.end());
+    }
+
+    void collect_instantiations(Parser& other)
+    {
+        for (auto& s : other.template_instantiations) template_instantiations.push_back(std::move(s));
+        other.template_instantiations.clear();
+    }
 };
 
 #endif // FABSHARP_PARSER_H
