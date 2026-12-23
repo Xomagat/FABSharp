@@ -191,14 +191,34 @@ public:
         if (!is_str) emit_null_check(ctx, coll, "Null reference: foreach over list");
 
         std::string elem = is_str ? "char" : list_elem(ct);
-        std::string vt   = (type == "auto") ? elem : type;
+        std::string declared = strip_type_const(type);
+        bool is_ref = is_reference(declared);
+        std::string want = is_ref ? referent(declared) : declared;
+        std::string vt = type;
+        if (want == "auto")
+            vt = (is_const_qualified(type) && is_ref ? "const " : "")
+               + elem + (is_ref ? "&" : "");
+        // String characters are stored in read-only literals and cannot be
+        // assigned through an index, so a reference to one is always const.
+        if (is_ref && is_str && !is_const_qualified(referent(vt)))
+            vt = "const " + referent(vt) + "&";
 
-        bool ok = vt == elem
-               || class_is_a(ctx, elem, vt)
-               || (numeric_rank(vt) && numeric_rank(elem))
-               || (elem == "char" && numeric_rank(vt) >= 2);
-        if (!ok)
-            throw std::runtime_error("foreach: cannot convert element type '" + elem + "' to '" + vt + "'!");
+        if (is_ref)
+        {
+            std::string ref_t = strip_type_const(referent(vt));
+            bool ok = ref_t == elem || class_is_a(ctx, elem, ref_t);
+            if (!ok)
+                throw std::runtime_error("foreach: cannot bind '" + vt + "' to element type '" + elem + "'!");
+        }
+        else
+        {
+            bool ok = vt == elem
+                   || class_is_a(ctx, elem, vt)
+                   || (numeric_rank(vt) && numeric_rank(elem))
+                   || (elem == "char" && numeric_rank(vt) >= 2);
+            if (!ok)
+                throw std::runtime_error("foreach: cannot convert element type '" + elem + "' to '" + vt + "'!");
+        }
 
         llvm::Type* elt = type_to_llvm(elem, b);
         llvm::Type* vlt = type_to_llvm(vt, b);
@@ -213,10 +233,11 @@ public:
             str_len = b.CreateSExt(FunctionalExpression::emit_stdlib_call(ctx, li, {coll}), i64);
         }
 
+        bool vol = ctx.volatile_locals || !ctx.try_collectors.empty();
+
         raii_push_scope(ctx);
         if (!is_str && ctx.owned_values.contains(coll))
         {
-            bool vol = ctx.volatile_locals || !ctx.try_collectors.empty();
             auto* cslot = raii_entry_init(ctx, b.getPtrTy(), "foreach.coll", llvm::ConstantPointerNull::get(b.getPtrTy()));
             auto* cown  = raii_entry_init(ctx, b.getInt1Ty(), "foreach.own", b.getFalse());
             b.CreateStore(coll, cslot)->setVolatile(vol);
@@ -233,6 +254,7 @@ public:
         ctx.variables[name] = var;
         ctx.var_types[name] = vt;
         ctx.const_vars.erase(name);
+        if (is_const_qualified(type) || is_const_referent(vt)) ctx.const_vars.insert(name);
         ctx.var_owned.erase(name);
 
         llvm::Function* fn = b.GetInsertBlock()->getParent();
@@ -253,16 +275,17 @@ public:
 
         b.SetInsertPoint(bodyBB);
         llvm::Value* i = b.CreateLoad(i64, idx);
-        llvm::Value* v;
-        if (is_str)
-            v = b.CreateLoad(b.getInt8Ty(), b.CreateGEP(b.getInt8Ty(), coll, i));
+        llvm::Value* ep = is_str
+            ? b.CreateGEP(elt, coll, i)
+            : b.CreateGEP(elt, b.CreateLoad(b.getPtrTy(), coll, "list.data"), i);
+        if (is_ref)
+            b.CreateStore(ep, var)->setVolatile(vol);
         else
         {
-            llvm::Value* data = b.CreateLoad(b.getPtrTy(), coll, "list.data");
-            v = b.CreateLoad(elt, b.CreateGEP(elt, data, i));
+            llvm::Value* v = b.CreateLoad(elt, ep);
+            ctx.value_types[v] = elem;
+            b.CreateStore(coerceToType(v, vlt, b), var);
         }
-        ctx.value_types[v] = elem;
-        b.CreateStore(coerceToType(v, vlt, b), var);
 
         size_t body_scope = ctx.scopes.size();
         raii_push_scope(ctx);

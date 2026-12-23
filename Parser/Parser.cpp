@@ -666,7 +666,9 @@ std::unique_ptr<Statement> Parser::for_statement()
         int save = pos;
         std::string t;
 
-        if (get(0).get_type() == token_type::TYPES ||  get(0).get_type() == token_type::UN || at_decl())
+        if (match(token_type::CONST))
+            t = "const " + parse_type();
+        else if (get(0).get_type() == token_type::TYPES ||  get(0).get_type() == token_type::UN || at_decl())
             t = parse_type();
         else if (get(0).get_type() == token_type::WORDS)
             t = "auto";                       // for (n in a)
@@ -2354,7 +2356,7 @@ bool Parser::at_decl()
     if (!len) return false;
     std::string t = chain_text(0, len);
     int at = len;
-    while (get(at).get_type() == token_type::MULT) ++at;
+    while (get(at).get_type() == token_type::MULT || get(at).get_type() == token_type::AMP) ++at;
     return (!resolve_class(t).empty() || !resolve_enum(t).empty() || is_lib_type(t) || !resolve_lib_type(t).empty())
         && get(at).get_type() == token_type::WORDS;
 }

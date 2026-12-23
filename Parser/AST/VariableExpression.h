@@ -23,7 +23,7 @@ public:
             const std::string& vt = ctx.var_types[name];
             if (is_reference(vt))
             {
-                type_out = referent(vt);
+                type_out = strip_type_const(referent(vt));
                 auto* p = llvm::cast<llvm::LoadInst>(ctx.builder.CreateLoad(ctx.builder.getPtrTy(), it->second, name + ".ref"));
                 p->setVolatile(ctx.volatile_locals);
                 return p;
@@ -81,7 +81,7 @@ public:
         const std::string& vt = context.var_types[name];
         if (is_reference(vt))
         {
-            std::string rt = referent(vt);
+            std::string rt = strip_type_const(referent(vt));
             auto* addr = llvm::cast<llvm::LoadInst>(context.builder.CreateLoad(context.builder.getPtrTy(), alloc, name + ".ref"));
             addr->setVolatile(context.volatile_locals);
             if (is_struct(rt))

@@ -1,34 +1,6 @@
 ﻿define main() -> int
 {
-    int x = 10;
-    int& r = x;
-
-    writeln x;
-    writeln r;
-
-    r = 20;
-    writeln x;
-    writeln r;
-
-    x = 30;
-    writeln x;
-    writeln r;
-
-    int y = 7;
-    r = y;
-    writeln x;
-    writeln y;
-
-    int& r2 = r;
-    r2 = 99;
-    writeln x;
-    writeln r;
-    writeln r2;
-
-    const int& cr = x;
-    writeln cr;
-
-    for (auto ch in "Hello, World!\n")
+    for (const auto& ch in str)
         write ch;
 
     return 0;
