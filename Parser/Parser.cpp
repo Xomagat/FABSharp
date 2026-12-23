@@ -47,7 +47,8 @@ std::vector<std::unique_ptr<Statement>> Parser::parse()
     {
         auto t = tokens[i].get_type();
         if ((t == token_type::CLASS || t == token_type::STRUCT)
-            && tokens[i + 1].get_type() == token_type::WORDS)
+            && tokens[i + 1].get_type() == token_type::WORDS
+            && (i + 2 >= size || tokens[i + 2].get_type() != token_type::LT))
         {
             class_names.insert(tokens[i + 1].get_text());
             if (t == token_type::STRUCT) struct_names.insert(tokens[i + 1].get_text());
@@ -96,8 +97,11 @@ std::vector<std::unique_ptr<Statement>> Parser::parse()
             std::string q;
             for (auto& n : names) q += n + "::";
             if (t == token_type::ENUM) { enum_names.insert(q + tokens[i + 1].get_text()); continue; }
-            class_names.insert(q + tokens[i + 1].get_text());
-            if (t == token_type::STRUCT) struct_names.insert(q + tokens[i + 1].get_text());
+            if (i + 2 >= size || tokens[i + 2].get_type() != token_type::LT)
+            {
+                class_names.insert(q + tokens[i + 1].get_text());
+                if (t == token_type::STRUCT) struct_names.insert(q + tokens[i + 1].get_text());
+            }
         }
         else if (t == token_type::LBRACKET) ++depth;
         else if (t == token_type::RBRACKET)
@@ -297,12 +301,14 @@ std::unique_ptr<Statement> Parser::statement_impl()
             return define_function(true, stmt_begin);
         }
         case token_type::CLASS: {
+            size_t stmt_begin = (size_t)pos;
             consume(token_type::CLASS);
-            return class_definition();
+            return class_definition(false, stmt_begin);
         }
         case token_type::STRUCT: {
+            size_t stmt_begin = (size_t)pos;
             consume(token_type::STRUCT);
-            return class_definition(true);
+            return class_definition(true, stmt_begin);
         }
         case token_type::DELETE_KW: {
             consume(token_type::DELETE_KW);
@@ -475,6 +481,36 @@ std::string Parser::parse_type()
     {
         int len = chain_len(0);
         std::string text = chain_text(0, len);
+        SrcLoc call_loc = here();
+
+        // Template class / struct type: Box<int>, Pair<T, U>, ...
+        if (get(len).get_type() == token_type::LT)
+        {
+            std::string tpl = resolve_class_template(text);
+            if (!tpl.empty())
+            {
+                pos += len;
+                consume(token_type::LT);
+                std::vector<std::string> targs;
+                while (true)
+                {
+                    targs.push_back(parse_type());
+                    if (!match(token_type::COMMA)) break;
+                }
+                consume(token_type::GT);
+
+                // Inside a template declaration, dependent arguments are
+                // substituted when the enclosing template is instantiated.
+                bool dependent = false;
+                for (const auto& a : targs)
+                    for (const auto& p : active_tparams)
+                        if (a.find(p) != std::string::npos) dependent = true;
+                std::string named = dependent ? tpl : instantiate_template(tpl, targs, call_loc);
+                consume_type_suffixes(named);
+                return named;
+            }
+        }
+
         std::string named;
         if (std::string cls = resolve_class(text); !cls.empty()) named = cls;
         else if (std::string en = resolve_enum(text); !en.empty()) named = en;
@@ -668,7 +704,9 @@ std::unique_ptr<Statement> Parser::for_statement()
 
         if (match(token_type::CONST))
             t = "const " + parse_type();
-        else if (get(0).get_type() == token_type::TYPES ||  get(0).get_type() == token_type::UN || at_decl())
+        else if (get(0).get_type() == token_type::TYPES || get(0).get_type() == token_type::UN
+                 || (get(0).get_type() == token_type::WORDS && active_tparams.contains(get(0).get_text()))
+                 || at_decl())
             t = parse_type();
         else if (get(0).get_type() == token_type::WORDS)
             t = "auto";                       // for (n in a)
@@ -735,11 +773,43 @@ std::unique_ptr<Statement> Parser::for_statement()
                                           std::move(increment), std::move(body));
 }
 
-std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
+std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_begin)
 {
     std::string name = consume(token_type::WORDS).get_text();
+    std::vector<std::string> tparams;
+    if (match(token_type::LT))
+    {
+        do
+        {
+            tparams.push_back(consume(token_type::WORDS).get_text());
+        } while (match(token_type::COMMA));
+        consume(token_type::GT);
+    }
+
+    // Scope the active template parameters to this declaration's parse only.
+    struct TParamGuard {
+        std::unordered_set<std::string>& set;
+        std::vector<std::string> added;
+        ~TParamGuard() { for (const auto& p : added) set.erase(p); }
+    } guard{active_tparams, {}};
+    for (const auto& p : tparams)
+    {
+        if (active_tparams.contains(p))
+            throw FabError("Duplicate template parameter '" + p + "'", here());
+        active_tparams.insert(p);
+        guard.added.push_back(p);
+    }
+
     std::string full = qualify(name);
     std::string parent;
+
+    // Register before parsing the body so self-referential types (Box<T>*,
+    // define clone() -> Box<T>, static define make(T) -> Box<T>) resolve.
+    if (!tparams.empty())
+    {
+        template_defs[full] = TemplateDef{tparams, {}, cur_ns(), here(), true, is_struct};
+        template_names.insert(full);
+    }
 
     if (match(token_type::COLON))
     {
@@ -750,9 +820,30 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
 
         std::string text = chain_text(0, len);
         parent = resolve_class(text);
+        pos += len;
+        if (get(0).get_type() == token_type::LT)
+        {
+            std::string tpl = resolve_class_template(text);
+            if (!tpl.empty())
+            {
+                SrcLoc p_loc = here();
+                consume(token_type::LT);
+                std::vector<std::string> targs;
+                while (true)
+                {
+                    targs.push_back(parse_type());
+                    if (!match(token_type::COMMA)) break;
+                }
+                consume(token_type::GT);
+                bool dependent = false;
+                for (const auto& a : targs)
+                    for (const auto& p : active_tparams)
+                        if (a.find(p) != std::string::npos) dependent = true;
+                parent = dependent ? tpl : instantiate_template(tpl, targs, p_loc);
+            }
+        }
         if (parent.empty())
             throw std::runtime_error("Unknown parent class '" + text + "'!");
-        pos += len;
     }
 
     if (!parent.empty())
@@ -837,9 +928,31 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
                 if (!blen) throw std::runtime_error("Base class name expected!");
 
                 std::string btext = chain_text(0, blen);
-                if (parent.empty() || resolve_class(btext) != parent)
-                    throw std::runtime_error("'" + btext + "' is not the parent of '" + name + "'!");
+                std::string bcls = resolve_class(btext);
                 pos += blen;
+                if (get(0).get_type() == token_type::LT)
+                {
+                    std::string tpl = resolve_class_template(btext);
+                    if (!tpl.empty())
+                    {
+                        SrcLoc p_loc = here();
+                        consume(token_type::LT);
+                        std::vector<std::string> targs;
+                        while (true)
+                        {
+                            targs.push_back(parse_type());
+                            if (!match(token_type::COMMA)) break;
+                        }
+                        consume(token_type::GT);
+                        bool dependent = false;
+                        for (const auto& a : targs)
+                            for (const auto& p : active_tparams)
+                                if (a.find(p) != std::string::npos) dependent = true;
+                        bcls = dependent ? tpl : instantiate_template(tpl, targs, p_loc);
+                    }
+                }
+                if (parent.empty() || bcls != parent)
+                    throw std::runtime_error("'" + btext + "' is not the parent of '" + name + "'!");
 
                 consume(token_type::LPARENT);
                 while (!match(token_type::RPARENT))
@@ -866,6 +979,13 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct)
             init = expression();
         consume(token_type::SEMI);
         cls->add_field({fname, type, is_public, "", init, is_prot});
+    }
+
+    if (!tparams.empty())
+    {
+        template_defs[full].tokens.assign(tokens.begin() + stmt_begin, tokens.begin() + pos);
+        template_defs[full].loc = here();
+        return nullptr; // instantiated on demand
     }
     return cls;
 }
@@ -1426,11 +1546,50 @@ std::unique_ptr<Expression> Parser::primary_impl()
             throw std::runtime_error("asm(...) returns no value. Use 'asm<type>(...)' to get a result, or use asm(...) as a statement.");
         }
 
-        // Template function call: name<T1, T2>(args...)
+        // Static call on an instantiated class template: Box<int>.make(...)
+        if (get(len).get_type() == token_type::LT)
+        {
+            std::string tpl = resolve_class_template(text);
+            if (!tpl.empty())
+            {
+                int save = pos;
+                SrcLoc call_loc = here();
+                pos += len;
+                consume(token_type::LT);
+                std::vector<std::string> targs;
+                while (true)
+                {
+                    targs.push_back(parse_type());
+                    if (!match(token_type::COMMA)) break;
+                }
+                consume(token_type::GT);
+                if (get(0).get_type() == token_type::DOT
+                    && is_member_name(get(1).get_type())
+                    && get(2).get_type() == token_type::LPARENT)
+                {
+                    bool dependent = false;
+                    for (const auto& a : targs)
+                        for (const auto& p : active_tparams)
+                            if (a.find(p) != std::string::npos) dependent = true;
+                    std::string cls = dependent ? tpl : instantiate_template(tpl, targs, call_loc);
+                    pos++;
+                    std::string name = get(0).get_text(); pos++;
+                    consume(token_type::LPARENT);
+                    auto c = std::make_unique<StaticCallExpression>(cls, name);
+                    parse_call_args([&](std::string n, std::unique_ptr<Expression> e)
+                                    { c->add_arg(std::move(n), std::move(e)); });
+                    return c;
+                }
+                pos = save;
+            }
+        }
+
+        // Template function call f<T1, T2>(...) or template struct ctor Pair<T, U>(...)
         if (get(len).get_type() == token_type::LT)
         {
             std::string tpl = resolve_template(text);
-            if (!tpl.empty())
+            if (!tpl.empty() && (template_defs.at(tpl).is_struct
+                                 || !template_defs.at(tpl).is_class))
             {
                 SrcLoc call_loc = here();
                 pos += len;
@@ -1494,7 +1653,8 @@ std::unique_ptr<Expression> Parser::primary_impl()
                 bool is_type = get(0).get_type() == token_type::TYPES
                             || get(0).get_type() == token_type::UN
                             || (get(0).get_type() == token_type::WORDS
-                                && !resolve_class(chain_text(0, chain_len(0))).empty());
+                                && (!resolve_class(chain_text(0, chain_len(0))).empty()
+                                    || !resolve_class_template(chain_text(0, chain_len(0))).empty()));
 
                 std::unique_ptr<Expression> r = is_type
                     ? std::make_unique<SizeOfExpression>(parse_type())
@@ -1512,6 +1672,7 @@ std::unique_ptr<Expression> Parser::primary_impl()
                             || (get(0).get_type() == token_type::WORDS
                                 && (active_tparams.contains(get(0).get_text())
                                     || !resolve_class(chain_text(0, chain_len(0))).empty()
+                                    || !resolve_class_template(chain_text(0, chain_len(0))).empty()
                                     || is_lib_type(get(0).get_text())));
 
                 std::unique_ptr<Expression> r = is_type
@@ -1657,6 +1818,34 @@ std::unique_ptr<Expression> Parser::primary_impl()
         int len = chain_len(0);
         if (!len) throw std::runtime_error("Class name expected after 'new'!");
         std::string text = chain_text(0, len);
+        if (get(len).get_type() == token_type::LT)
+        {
+            std::string tpl = resolve_class_template(text);
+            if (!tpl.empty())
+            {
+                SrcLoc call_loc = here();
+                pos += len;
+                consume(token_type::LT);
+                std::vector<std::string> targs;
+                while (true)
+                {
+                    targs.push_back(parse_type());
+                    if (!match(token_type::COMMA)) break;
+                }
+                consume(token_type::GT);
+                bool dependent = false;
+                for (const auto& a : targs)
+                    for (const auto& p : active_tparams)
+                        if (a.find(p) != std::string::npos) dependent = true;
+                std::string cls = dependent ? tpl : instantiate_template(tpl, targs, call_loc);
+
+                consume(token_type::LPARENT);
+                auto n = std::make_unique<NewExpression>(cls);
+                parse_call_args([&](std::string nm, std::unique_ptr<Expression> e)
+                                { n->add_arg(std::move(nm), std::move(e)); });
+                return n;
+            }
+        }
         {
             std::string lt = resolve_lib_type(text);
             if (lt.empty() && is_lib_type(text)) lt = text;
@@ -2227,6 +2416,14 @@ std::string Parser::resolve_template(const std::string& n) const
     return resolve(template_names, n);
 }
 
+std::string Parser::resolve_class_template(const std::string& n) const
+{
+    std::unordered_set<std::string> names;
+    for (const auto& [k, v] : template_defs)
+        if (v.is_class) names.insert(k);
+    return resolve(names, n);
+}
+
 static std::string sanitize_symbol(const std::string& t)
 {
     std::string out;
@@ -2242,7 +2439,7 @@ std::string Parser::instantiate_template(const std::string& full_name,
     auto it = template_defs.find(full_name);
     if (it == template_defs.end())
         throw FabError("Unknown template '" + full_name + "'", call);
-    const TemplateDef& d = it->second;
+    TemplateDef& d = it->second;
     if (targs.size() != d.params.size())
         throw FabError("Template '" + full_name + "' expects " + std::to_string(d.params.size())
                        + " type argument(s), got " + std::to_string(targs.size()), call);
@@ -2263,6 +2460,14 @@ std::string Parser::instantiate_template(const std::string& full_name,
         ~Guard() { s.erase(k); }
     } guard{instantiating, inst_name};
 
+    if (d.is_class)
+    {
+        class_names.insert(inst_name);
+        if (d.is_struct) struct_names.insert(inst_name);
+    }
+
+    std::string bare = full_name.substr(full_name.rfind("::") == std::string::npos
+                                            ? 0 : full_name.rfind("::") + 2);
     std::unordered_map<std::string, std::string> subst;
     for (size_t i = 0; i < d.params.size(); ++i) subst[d.params[i]] = targs[i];
 
@@ -2277,12 +2482,22 @@ std::string Parser::instantiate_template(const std::string& full_name,
         Token t = d.tokens[i];
         if (!renamed && t.get_type() == token_type::WORDS)
         {
-            std::string bare = full_name.substr(full_name.rfind("::") == std::string::npos
-                                                    ? 0 : full_name.rfind("::") + 2);
             t.set_text(bare + suffix);
             renamed = true;
             slice.push_back(t);
             continue;
+        }
+        // Constructor and destructor names must match the renamed class name.
+        if (d.is_class && t.get_type() == token_type::WORDS && t.get_text() == bare)
+        {
+            bool ctor = i + 1 < d.tokens.size() && d.tokens[i + 1].get_type() == token_type::LPARENT;
+            bool dtor = i > 0 && d.tokens[i - 1].get_type() == token_type::TILDE;
+            if (ctor || dtor)
+            {
+                t.set_text(bare + suffix);
+                slice.push_back(t);
+                continue;
+            }
         }
         // Drop the template parameter list (<T, U>) from the instantiated copy.
         if (renamed && !tparams_seen && t.get_type() == token_type::LT)
@@ -2320,14 +2535,15 @@ std::string Parser::instantiate_template(const std::string& full_name,
     sub.parse_top(sub_out);
     collect_instantiations(sub);
 
-    std::unique_ptr<Statement> fn;
+    std::unique_ptr<Statement> def;
     for (auto& s : sub_out)
-        if (dynamic_cast<FunctionDefineStatement*>(s.get())) { fn = std::move(s); break; }
-    if (!fn)
+        if (dynamic_cast<FunctionDefineStatement*>(s.get())
+            || dynamic_cast<ClassDefineStatement*>(s.get())) { def = std::move(s); break; }
+    if (!def)
         throw FabError("Failed to instantiate template '" + full_name + "'", call);
 
     template_instantiations.push_back(std::make_unique<NamespaceScopeStatement>(d.ns));
-    template_instantiations.push_back(std::move(fn));
+    template_instantiations.push_back(std::move(def));
     template_instantiations.push_back(std::make_unique<NamespaceScopeStatement>(""));
 
     instantiated_names[inst_name] = inst_name;
@@ -2356,8 +2572,22 @@ bool Parser::at_decl()
     if (!len) return false;
     std::string t = chain_text(0, len);
     int at = len;
+    bool cls_tpl = !resolve_class_template(t).empty();
+    if (cls_tpl && get(at).get_type() == token_type::LT)
+    {
+        ++at;
+        int depth = 1;
+        while (at < size && depth > 0)
+        {
+            if (get(at).get_type() == token_type::LT) ++depth;
+            else if (get(at).get_type() == token_type::GT) --depth;
+            ++at;
+        }
+    }
     while (get(at).get_type() == token_type::MULT || get(at).get_type() == token_type::AMP) ++at;
-    return (!resolve_class(t).empty() || !resolve_enum(t).empty() || is_lib_type(t) || !resolve_lib_type(t).empty())
+    return ((len == 1 && active_tparams.contains(t))
+            || !resolve_class(t).empty() || cls_tpl || !resolve_enum(t).empty()
+            || is_lib_type(t) || !resolve_lib_type(t).empty())
         && get(at).get_type() == token_type::WORDS;
 }
 

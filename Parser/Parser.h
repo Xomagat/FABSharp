@@ -60,6 +60,8 @@ struct TemplateDef
     std::vector<Token> tokens; // declaration tokens, self-contained for sub-parsers
     std::string ns;
     SrcLoc loc;
+    bool is_class = false;
+    bool is_struct = false;
 };
 
 class Parser
@@ -99,6 +101,7 @@ private:
     std::string resolve_enum(const std::string& n) const  { return resolve(enum_names, n); }
     std::string resolve_lib_type(const std::string& n) const;
     std::string resolve_template(const std::string& n) const;
+    std::string resolve_class_template(const std::string& n) const;
     std::string instantiate_template(const std::string& full_name,
                                      const std::vector<std::string>& targs,
                                      const SrcLoc& call);
@@ -123,7 +126,7 @@ private:
     std::unique_ptr<Statement> while_statement();
     std::unique_ptr<Statement> do_while_statement();
     std::unique_ptr<Statement> for_statement();
-    std::unique_ptr<Statement> class_definition(bool is_struct = false);
+    std::unique_ptr<Statement> class_definition(bool is_struct = false, size_t stmt_begin = 0);
     std::unique_ptr<Statement> enum_definition();
     std::unique_ptr<Statement> try_statement();
     std::unique_ptr<Statement> switch_statement();

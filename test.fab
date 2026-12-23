@@ -1,7 +1,35 @@
-﻿define main() -> int
+﻿class Box<T>
 {
-    for (const auto& ch in str)
-        write ch;
+    T a;
+
+public:
+    Box(T a)
+    {
+        this.a = a;
+    }
+
+    define twin() -> T
+    {
+        if type(a) == "int"
+            return a * 2;
+        if type(a) == "string"
+            return a + " " + a;
+        if type(a) == "char"
+            return a + 2;
+    }
+}
+
+define main() -> int
+{
+    Box<int> i    = new Box<int>(20);
+    Box<string> s = new Box<string>("20");
+    Box<char> c   = new Box<char>('A');
+
+    writeln i.twin();
+    writeln s.twin();
+    writeln c.twin();
+
+    delete i, s, c;
 
     return 0;
 }
