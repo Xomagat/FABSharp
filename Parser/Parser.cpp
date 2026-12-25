@@ -2090,6 +2090,7 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
         std::string recv = type;
         if (type == "list<T>")   type = "list";
         if (type == "dict<K,V>") type = "dict";
+        if (type == "set<T>")    type = "set";
 
         // Resolve a short receiver type like "Window" to a namespaced lib type "gui::Window".
         auto resolve_lib_type_name = [](const std::string& t) -> std::string {

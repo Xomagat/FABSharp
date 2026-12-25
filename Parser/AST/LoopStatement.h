@@ -183,10 +183,18 @@ public:
             coll = FunctionalExpression::emit_stdlib_call(ctx, info, {coll});
             ct = "list<" + k + ">";
         }
+        else if (ct.starts_with("set<"))
+        {
+            std::string e = set_elem(ct);
+            emit_null_check(ctx, coll, "Null reference: foreach over set");
+            StdlibFunctionInfo info{"fab_set_values_" + list_sym(e), "list<" + e + ">", {ct}};
+            coll = FunctionalExpression::emit_stdlib_call(ctx, info, {coll});
+            ct = "list<" + e + ">";
+        }
 
         bool is_str = (ct == "string");
         if (!is_str && !ct.starts_with("list<"))
-            throw std::runtime_error("foreach works only with list, dict and string, not '" + ct + "'!");
+            throw std::runtime_error("foreach works only with list, dict, set and string, not '" + ct + "'!");
 
         if (!is_str) emit_null_check(ctx, coll, "Null reference: foreach over list");
 
