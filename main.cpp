@@ -420,9 +420,13 @@ int main(int argc, char** argv)
         if (!sdk_lib.empty()) {
             link_args.push_back("/LIBPATH:" + sdk_lib);
             link_args.push_back("user32.lib");
+            link_args.push_back("gdi32.lib");
+            link_args.push_back("comctl32.lib");
         } else {
             // Fallback for toolchains that bundle a MinGW import library.
             link_args.push_back("libuser32.a");
+            link_args.push_back("libgdi32.a");
+            link_args.push_back("libcomctl32.a");
         }
         link_args.push_back("/LIBPATH:" + (exe / "lib").string());
         link_args.push_back("fabstd.lib");

@@ -1,20 +1,50 @@
-﻿# GUI v0.1
+﻿# GUI v0.2
 # Created on 14.12.26
-# Last update 15.12.26
+# Last update 26.12.26
 
 namespace gui
 
-class gui::Window free fab_window_free new window_new
-class gui::Label  free fab_label_free  new label_new
-class gui::Button free fab_button_free new button_new
+class gui::Window     free fab_window_free     new window_new
+class gui::Label      free fab_label_free      new label_new
+class gui::Button     free fab_button_free     new button_new
+class gui::TextBox     free fab_textbox_free     new textbox_new
+class gui::CheckBox    free fab_checkbox_free    new checkbox_new
+class gui::Radio       free fab_radio_free       new radio_new
+class gui::ComboBox    free fab_combobox_free    new combobox_new
+class gui::ListBox     free fab_listbox_free     new listbox_new
+class gui::ProgressBar free fab_progressbar_free new progressbar_new
+class gui::Slider      free fab_slider_free      new slider_new
+class gui::Panel       free fab_panel_free       new panel_new
+class gui::Canvas      free fab_canvas_free      new canvas_new
 
 const center_x int -1
 const center_y int -1
 
+const black   int 0x000000
+const white   int 0xFFFFFF
+const red     int 0xFF0000
+const green   int 0x00FF00
+const blue    int 0x0000FF
+const yellow  int 0xFFFF00
+const cyan    int 0x00FFFF
+const magenta int 0xFF00FF
+
+# Global event pump
+poll fab_gui_poll void :
+
 # Constructors
-window_new fab_window_new gui::Window :
-label_new  fab_label_new  gui::Label  :
-button_new fab_button_new gui::Button :
+window_new     fab_window_new     gui::Window     :
+label_new      fab_label_new      gui::Label      :
+button_new     fab_button_new     gui::Button     :
+textbox_new    fab_textbox_new    gui::TextBox    :
+checkbox_new   fab_checkbox_new   gui::CheckBox   :
+radio_new      fab_radio_new      gui::Radio      :
+combobox_new   fab_combobox_new   gui::ComboBox   :
+listbox_new    fab_listbox_new    gui::ListBox    :
+progressbar_new fab_progressbar_new gui::ProgressBar :
+slider_new     fab_slider_new     gui::Slider     :
+panel_new      fab_panel_new      gui::Panel      :
+canvas_new     fab_canvas_new     gui::Canvas     :
 
 # Properties (field-like access)
 prop Window.title   string fab_window_get_title   fab_window_set_title
@@ -25,8 +55,10 @@ prop Window.y       int    fab_window_get_y       fab_window_set_y
 prop Window.closed  bool   fab_window_is_closed   -
 prop Window.visible bool   fab_window_get_visible fab_window_set_visible
 prop Window.enabled bool   fab_window_get_enabled fab_window_set_enabled
-prop Window.topmost bool   fab_window_get_topmost fab_window_set_topmost
-prop Window.icon    string fab_window_get_icon    fab_window_set_icon
+prop Window.topmost   bool   fab_window_get_topmost   fab_window_set_topmost
+prop Window.icon      string fab_window_get_icon      fab_window_set_icon
+prop Window.minimized bool   fab_window_is_minimized  -
+prop Window.maximized bool   fab_window_is_maximized  -
 
 prop Label.text    string fab_label_get_text    fab_label_set_text
 prop Label.x       int    fab_label_get_x       fab_label_set_x
@@ -42,8 +74,105 @@ prop Button.y       int    fab_button_get_y       fab_button_set_y
 prop Button.width   int    fab_button_get_width   fab_button_set_width
 prop Button.height  int    fab_button_get_height  fab_button_set_height
 prop Button.clicked bool   fab_button_is_clicked  -
+prop Button.pressed bool   fab_button_is_pressed  -
 prop Button.visible bool   fab_button_get_visible fab_button_set_visible
 prop Button.enabled bool   fab_button_get_enabled fab_button_set_enabled
+
+# Properties of new widgets
+prop TextBox.text      string fab_textbox_get_text      fab_textbox_set_text
+prop TextBox.x         int    fab_textbox_get_x         fab_textbox_set_x
+prop TextBox.y         int    fab_textbox_get_y         fab_textbox_set_y
+prop TextBox.width     int    fab_textbox_get_width     fab_textbox_set_width
+prop TextBox.height    int    fab_textbox_get_height    fab_textbox_set_height
+prop TextBox.visible   bool   fab_textbox_get_visible   fab_textbox_set_visible
+prop TextBox.enabled   bool   fab_textbox_get_enabled   fab_textbox_set_enabled
+prop TextBox.readonly  bool   fab_textbox_get_readonly  fab_textbox_set_readonly
+prop TextBox.multiline bool   fab_textbox_get_multiline fab_textbox_set_multiline
+prop TextBox.password  bool   fab_textbox_get_password  fab_textbox_set_password
+prop TextBox.changed   bool   fab_textbox_is_changed    -
+prop TextBox.clicked   bool   fab_textbox_is_clicked    -
+
+prop CheckBox.text    string fab_checkbox_get_text    fab_checkbox_set_text
+prop CheckBox.checked bool   fab_checkbox_get_checked fab_checkbox_set_checked
+prop CheckBox.x       int    fab_checkbox_get_x       fab_checkbox_set_x
+prop CheckBox.y       int    fab_checkbox_get_y       fab_checkbox_set_y
+prop CheckBox.width   int    fab_checkbox_get_width   fab_checkbox_set_width
+prop CheckBox.height  int    fab_checkbox_get_height  fab_checkbox_set_height
+prop CheckBox.visible bool   fab_checkbox_get_visible fab_checkbox_set_visible
+prop CheckBox.enabled bool   fab_checkbox_get_enabled fab_checkbox_set_enabled
+prop CheckBox.changed bool   fab_checkbox_is_changed  -
+prop CheckBox.clicked bool   fab_checkbox_is_clicked  -
+
+prop Radio.text    string fab_radio_get_text    fab_radio_set_text
+prop Radio.checked bool   fab_radio_get_checked fab_radio_set_checked
+prop Radio.x       int    fab_radio_get_x       fab_radio_set_x
+prop Radio.y       int    fab_radio_get_y       fab_radio_set_y
+prop Radio.width   int    fab_radio_get_width   fab_radio_set_width
+prop Radio.height  int    fab_radio_get_height  fab_radio_set_height
+prop Radio.visible bool   fab_radio_get_visible fab_radio_set_visible
+prop Radio.enabled bool   fab_radio_get_enabled fab_radio_set_enabled
+prop Radio.changed bool   fab_radio_is_changed  -
+prop Radio.clicked bool   fab_radio_is_clicked  -
+
+prop ComboBox.text     string fab_combobox_get_text     fab_combobox_set_text
+prop ComboBox.selected int    fab_combobox_get_selected fab_combobox_set_selected
+prop ComboBox.x        int    fab_combobox_get_x        fab_combobox_set_x
+prop ComboBox.y        int    fab_combobox_get_y        fab_combobox_set_y
+prop ComboBox.width    int    fab_combobox_get_width    fab_combobox_set_width
+prop ComboBox.height   int    fab_combobox_get_height   fab_combobox_set_height
+prop ComboBox.visible  bool   fab_combobox_get_visible  fab_combobox_set_visible
+prop ComboBox.enabled  bool   fab_combobox_get_enabled  fab_combobox_set_enabled
+prop ComboBox.changed  bool   fab_combobox_is_changed   -
+prop ComboBox.clicked  bool   fab_combobox_is_clicked   -
+
+prop ListBox.text     string fab_listbox_get_text     fab_listbox_set_text
+prop ListBox.selected int    fab_listbox_get_selected fab_listbox_set_selected
+prop ListBox.x        int    fab_listbox_get_x        fab_listbox_set_x
+prop ListBox.y        int    fab_listbox_get_y        fab_listbox_set_y
+prop ListBox.width    int    fab_listbox_get_width    fab_listbox_set_width
+prop ListBox.height   int    fab_listbox_get_height   fab_listbox_set_height
+prop ListBox.visible  bool   fab_listbox_get_visible  fab_listbox_set_visible
+prop ListBox.enabled  bool   fab_listbox_get_enabled  fab_listbox_set_enabled
+prop ListBox.changed  bool   fab_listbox_is_changed   -
+prop ListBox.clicked  bool   fab_listbox_is_clicked   -
+
+prop ProgressBar.value int  fab_progressbar_get_value fab_progressbar_set_value
+prop ProgressBar.min   int  fab_progressbar_get_min   fab_progressbar_set_min
+prop ProgressBar.max   int  fab_progressbar_get_max   fab_progressbar_set_max
+prop ProgressBar.x     int  fab_progressbar_get_x     fab_progressbar_set_x
+prop ProgressBar.y     int  fab_progressbar_get_y     fab_progressbar_set_y
+prop ProgressBar.width int  fab_progressbar_get_width fab_progressbar_set_width
+prop ProgressBar.height int fab_progressbar_get_height fab_progressbar_set_height
+prop ProgressBar.visible bool fab_progressbar_get_visible fab_progressbar_set_visible
+prop ProgressBar.enabled bool fab_progressbar_get_enabled fab_progressbar_set_enabled
+
+prop Slider.value int  fab_slider_get_value fab_slider_set_value
+prop Slider.min   int  fab_slider_get_min   fab_slider_set_min
+prop Slider.max   int  fab_slider_get_max   fab_slider_set_max
+prop Slider.changed bool fab_slider_is_changed -
+prop Slider.clicked bool fab_slider_is_clicked -
+prop Slider.x       int  fab_slider_get_x     fab_slider_set_x
+prop Slider.y       int  fab_slider_get_y     fab_slider_set_y
+prop Slider.width   int  fab_slider_get_width fab_slider_set_width
+prop Slider.height  int  fab_slider_get_height fab_slider_set_height
+prop Slider.visible bool fab_slider_get_visible fab_slider_set_visible
+prop Slider.enabled bool fab_slider_get_enabled fab_slider_set_enabled
+
+prop Panel.text    string fab_panel_get_text    fab_panel_set_text
+prop Panel.x       int    fab_panel_get_x       fab_panel_set_x
+prop Panel.y       int    fab_panel_get_y       fab_panel_set_y
+prop Panel.width   int    fab_panel_get_width   fab_panel_set_width
+prop Panel.height  int    fab_panel_get_height  fab_panel_set_height
+prop Panel.visible bool   fab_panel_get_visible fab_panel_set_visible
+prop Panel.enabled bool   fab_panel_get_enabled fab_panel_set_enabled
+
+prop Canvas.x       int  fab_canvas_get_x       fab_canvas_set_x
+prop Canvas.y       int  fab_canvas_get_y       fab_canvas_set_y
+prop Canvas.width   int  fab_canvas_get_width   fab_canvas_set_width
+prop Canvas.height  int  fab_canvas_get_height  fab_canvas_set_height
+prop Canvas.visible bool fab_canvas_get_visible fab_canvas_set_visible
+prop Canvas.enabled bool fab_canvas_get_enabled fab_canvas_set_enabled
+prop Canvas.clicked bool fab_canvas_is_clicked  -
 
 # Window methods
 Window.set_size       fab_window_set_size       void : gui::Window, int, int
@@ -151,3 +280,384 @@ Button.is_clicked     fab_button_is_clicked     bool : gui::Button
 Button.is_pressed     fab_button_is_pressed     bool : gui::Button
 Button.click          fab_button_click          void : gui::Button
 Button.focus          fab_button_focus          void : gui::Button
+
+# TextBox methods
+TextBox.attach         fab_textbox_attach          void : gui::TextBox, gui::Window
+TextBox.set_position   fab_textbox_set_position    void : gui::TextBox, int, int
+TextBox.set_size       fab_textbox_set_size        void : gui::TextBox, int, int
+TextBox.set_bounds     fab_textbox_set_bounds      void : gui::TextBox, int, int, int, int
+TextBox.move           fab_textbox_move            void : gui::TextBox, int, int
+TextBox.resize         fab_textbox_resize          void : gui::TextBox, int, int
+TextBox.set_x          fab_textbox_set_x           void : gui::TextBox, int
+TextBox.set_y          fab_textbox_set_y           void : gui::TextBox, int
+TextBox.set_width      fab_textbox_set_width       void : gui::TextBox, int
+TextBox.set_height     fab_textbox_set_height      void : gui::TextBox, int
+TextBox.get_x          fab_textbox_get_x           int  : gui::TextBox
+TextBox.get_y          fab_textbox_get_y           int  : gui::TextBox
+TextBox.get_width      fab_textbox_get_width       int  : gui::TextBox
+TextBox.get_height     fab_textbox_get_height      int  : gui::TextBox
+TextBox.show           fab_textbox_show            void : gui::TextBox
+TextBox.hide           fab_textbox_hide            void : gui::TextBox
+TextBox.set_visible    fab_textbox_set_visible     void : gui::TextBox, bool
+TextBox.get_visible    fab_textbox_get_visible     bool : gui::TextBox
+TextBox.is_visible     fab_textbox_is_visible      bool : gui::TextBox
+TextBox.toggle_visible fab_textbox_toggle_visible  void : gui::TextBox
+TextBox.enable         fab_textbox_enable          void : gui::TextBox
+TextBox.disable        fab_textbox_disable         void : gui::TextBox
+TextBox.set_enabled    fab_textbox_set_enabled     void : gui::TextBox, bool
+TextBox.get_enabled    fab_textbox_get_enabled     bool : gui::TextBox
+TextBox.is_enabled     fab_textbox_is_enabled      bool : gui::TextBox
+TextBox.toggle_enabled fab_textbox_toggle_enabled  void : gui::TextBox
+TextBox.focus          fab_textbox_focus           void : gui::TextBox
+TextBox.is_clicked     fab_textbox_is_clicked      bool : gui::TextBox
+TextBox.is_changed     fab_textbox_is_changed      bool : gui::TextBox
+TextBox.reset_changed  fab_textbox_reset_changed   void : gui::TextBox
+TextBox.get_click_x    fab_textbox_get_click_x     int  : gui::TextBox
+TextBox.get_click_y    fab_textbox_get_click_y     int  : gui::TextBox
+TextBox.set_text       fab_textbox_set_text       void : gui::TextBox, string
+TextBox.get_text       fab_textbox_get_text       string : gui::TextBox
+TextBox.clear          fab_textbox_clear          void : gui::TextBox
+TextBox.set_readonly   fab_textbox_set_readonly   void : gui::TextBox, bool
+TextBox.get_readonly   fab_textbox_get_readonly   bool : gui::TextBox
+TextBox.set_multiline  fab_textbox_set_multiline  void : gui::TextBox, bool
+TextBox.get_multiline  fab_textbox_get_multiline  bool : gui::TextBox
+TextBox.set_password   fab_textbox_set_password   void : gui::TextBox, bool
+TextBox.get_password   fab_textbox_get_password   bool : gui::TextBox
+
+# CheckBox methods
+CheckBox.attach         fab_checkbox_attach          void : gui::CheckBox, gui::Window
+CheckBox.set_position   fab_checkbox_set_position    void : gui::CheckBox, int, int
+CheckBox.set_size       fab_checkbox_set_size        void : gui::CheckBox, int, int
+CheckBox.set_bounds     fab_checkbox_set_bounds      void : gui::CheckBox, int, int, int, int
+CheckBox.move           fab_checkbox_move            void : gui::CheckBox, int, int
+CheckBox.resize         fab_checkbox_resize          void : gui::CheckBox, int, int
+CheckBox.set_x          fab_checkbox_set_x           void : gui::CheckBox, int
+CheckBox.set_y          fab_checkbox_set_y           void : gui::CheckBox, int
+CheckBox.set_width      fab_checkbox_set_width       void : gui::CheckBox, int
+CheckBox.set_height     fab_checkbox_set_height      void : gui::CheckBox, int
+CheckBox.get_x          fab_checkbox_get_x           int  : gui::CheckBox
+CheckBox.get_y          fab_checkbox_get_y           int  : gui::CheckBox
+CheckBox.get_width      fab_checkbox_get_width       int  : gui::CheckBox
+CheckBox.get_height     fab_checkbox_get_height      int  : gui::CheckBox
+CheckBox.show           fab_checkbox_show            void : gui::CheckBox
+CheckBox.hide           fab_checkbox_hide            void : gui::CheckBox
+CheckBox.set_visible    fab_checkbox_set_visible     void : gui::CheckBox, bool
+CheckBox.get_visible    fab_checkbox_get_visible     bool : gui::CheckBox
+CheckBox.is_visible     fab_checkbox_is_visible      bool : gui::CheckBox
+CheckBox.toggle_visible fab_checkbox_toggle_visible  void : gui::CheckBox
+CheckBox.enable         fab_checkbox_enable          void : gui::CheckBox
+CheckBox.disable        fab_checkbox_disable         void : gui::CheckBox
+CheckBox.set_enabled    fab_checkbox_set_enabled     void : gui::CheckBox, bool
+CheckBox.get_enabled    fab_checkbox_get_enabled     bool : gui::CheckBox
+CheckBox.is_enabled     fab_checkbox_is_enabled      bool : gui::CheckBox
+CheckBox.toggle_enabled fab_checkbox_toggle_enabled  void : gui::CheckBox
+CheckBox.focus          fab_checkbox_focus           void : gui::CheckBox
+CheckBox.is_clicked     fab_checkbox_is_clicked      bool : gui::CheckBox
+CheckBox.is_changed     fab_checkbox_is_changed      bool : gui::CheckBox
+CheckBox.reset_changed  fab_checkbox_reset_changed   void : gui::CheckBox
+CheckBox.get_click_x    fab_checkbox_get_click_x     int  : gui::CheckBox
+CheckBox.get_click_y    fab_checkbox_get_click_y     int  : gui::CheckBox
+CheckBox.set_text        fab_checkbox_set_text         void : gui::CheckBox, string
+CheckBox.get_text        fab_checkbox_get_text         string : gui::CheckBox
+CheckBox.clear           fab_checkbox_clear            void : gui::CheckBox
+CheckBox.set_checked     fab_checkbox_set_checked      void : gui::CheckBox, bool
+CheckBox.get_checked     fab_checkbox_get_checked      bool : gui::CheckBox
+CheckBox.is_checked      fab_checkbox_is_checked       bool : gui::CheckBox
+CheckBox.toggle_checked  fab_checkbox_toggle_checked   void : gui::CheckBox
+
+# Radio methods
+Radio.attach         fab_radio_attach          void : gui::Radio, gui::Window
+Radio.set_position   fab_radio_set_position    void : gui::Radio, int, int
+Radio.set_size       fab_radio_set_size        void : gui::Radio, int, int
+Radio.set_bounds     fab_radio_set_bounds      void : gui::Radio, int, int, int, int
+Radio.move           fab_radio_move            void : gui::Radio, int, int
+Radio.resize         fab_radio_resize          void : gui::Radio, int, int
+Radio.set_x          fab_radio_set_x           void : gui::Radio, int
+Radio.set_y          fab_radio_set_y           void : gui::Radio, int
+Radio.set_width      fab_radio_set_width       void : gui::Radio, int
+Radio.set_height     fab_radio_set_height      void : gui::Radio, int
+Radio.get_x          fab_radio_get_x           int  : gui::Radio
+Radio.get_y          fab_radio_get_y           int  : gui::Radio
+Radio.get_width      fab_radio_get_width       int  : gui::Radio
+Radio.get_height     fab_radio_get_height      int  : gui::Radio
+Radio.show           fab_radio_show            void : gui::Radio
+Radio.hide           fab_radio_hide            void : gui::Radio
+Radio.set_visible    fab_radio_set_visible     void : gui::Radio, bool
+Radio.get_visible    fab_radio_get_visible     bool : gui::Radio
+Radio.is_visible     fab_radio_is_visible      bool : gui::Radio
+Radio.toggle_visible fab_radio_toggle_visible  void : gui::Radio
+Radio.enable         fab_radio_enable          void : gui::Radio
+Radio.disable        fab_radio_disable         void : gui::Radio
+Radio.set_enabled    fab_radio_set_enabled     void : gui::Radio, bool
+Radio.get_enabled    fab_radio_get_enabled     bool : gui::Radio
+Radio.is_enabled     fab_radio_is_enabled      bool : gui::Radio
+Radio.toggle_enabled fab_radio_toggle_enabled  void : gui::Radio
+Radio.focus          fab_radio_focus           void : gui::Radio
+Radio.is_clicked     fab_radio_is_clicked      bool : gui::Radio
+Radio.is_changed     fab_radio_is_changed      bool : gui::Radio
+Radio.reset_changed  fab_radio_reset_changed   void : gui::Radio
+Radio.get_click_x    fab_radio_get_click_x     int  : gui::Radio
+Radio.get_click_y    fab_radio_get_click_y     int  : gui::Radio
+Radio.set_text        fab_radio_set_text         void : gui::Radio, string
+Radio.get_text        fab_radio_get_text         string : gui::Radio
+Radio.clear           fab_radio_clear            void : gui::Radio
+Radio.set_checked     fab_radio_set_checked      void : gui::Radio, bool
+Radio.get_checked     fab_radio_get_checked      bool : gui::Radio
+Radio.is_checked      fab_radio_is_checked       bool : gui::Radio
+Radio.toggle_checked  fab_radio_toggle_checked   void : gui::Radio
+
+# ComboBox methods
+ComboBox.attach         fab_combobox_attach          void : gui::ComboBox, gui::Window
+ComboBox.set_position   fab_combobox_set_position    void : gui::ComboBox, int, int
+ComboBox.set_size       fab_combobox_set_size        void : gui::ComboBox, int, int
+ComboBox.set_bounds     fab_combobox_set_bounds      void : gui::ComboBox, int, int, int, int
+ComboBox.move           fab_combobox_move            void : gui::ComboBox, int, int
+ComboBox.resize         fab_combobox_resize          void : gui::ComboBox, int, int
+ComboBox.set_x          fab_combobox_set_x           void : gui::ComboBox, int
+ComboBox.set_y          fab_combobox_set_y           void : gui::ComboBox, int
+ComboBox.set_width      fab_combobox_set_width       void : gui::ComboBox, int
+ComboBox.set_height     fab_combobox_set_height      void : gui::ComboBox, int
+ComboBox.get_x          fab_combobox_get_x           int  : gui::ComboBox
+ComboBox.get_y          fab_combobox_get_y           int  : gui::ComboBox
+ComboBox.get_width      fab_combobox_get_width       int  : gui::ComboBox
+ComboBox.get_height     fab_combobox_get_height      int  : gui::ComboBox
+ComboBox.show           fab_combobox_show            void : gui::ComboBox
+ComboBox.hide           fab_combobox_hide            void : gui::ComboBox
+ComboBox.set_visible    fab_combobox_set_visible     void : gui::ComboBox, bool
+ComboBox.get_visible    fab_combobox_get_visible     bool : gui::ComboBox
+ComboBox.is_visible     fab_combobox_is_visible      bool : gui::ComboBox
+ComboBox.toggle_visible fab_combobox_toggle_visible  void : gui::ComboBox
+ComboBox.enable         fab_combobox_enable          void : gui::ComboBox
+ComboBox.disable        fab_combobox_disable         void : gui::ComboBox
+ComboBox.set_enabled    fab_combobox_set_enabled     void : gui::ComboBox, bool
+ComboBox.get_enabled    fab_combobox_get_enabled     bool : gui::ComboBox
+ComboBox.is_enabled     fab_combobox_is_enabled      bool : gui::ComboBox
+ComboBox.toggle_enabled fab_combobox_toggle_enabled  void : gui::ComboBox
+ComboBox.focus          fab_combobox_focus           void : gui::ComboBox
+ComboBox.is_clicked     fab_combobox_is_clicked      bool : gui::ComboBox
+ComboBox.is_changed     fab_combobox_is_changed      bool : gui::ComboBox
+ComboBox.reset_changed  fab_combobox_reset_changed   void : gui::ComboBox
+ComboBox.get_click_x    fab_combobox_get_click_x     int  : gui::ComboBox
+ComboBox.get_click_y    fab_combobox_get_click_y     int  : gui::ComboBox
+ComboBox.set_text        fab_combobox_set_text         void : gui::ComboBox, string
+ComboBox.get_text        fab_combobox_get_text         string : gui::ComboBox
+ComboBox.clear           fab_combobox_clear            void : gui::ComboBox
+ComboBox.add_item        fab_combobox_add_item         void : gui::ComboBox, string
+ComboBox.insert_item     fab_combobox_insert_item      void : gui::ComboBox, int, string
+ComboBox.remove_item     fab_combobox_remove_item      void : gui::ComboBox, int
+ComboBox.set_item        fab_combobox_set_item         void : gui::ComboBox, int, string
+ComboBox.get_item        fab_combobox_get_item         string : gui::ComboBox, int
+ComboBox.item_count      fab_combobox_item_count       int  : gui::ComboBox
+ComboBox.clear_items     fab_combobox_clear_items      void : gui::ComboBox
+ComboBox.set_selected    fab_combobox_set_selected     void : gui::ComboBox, int
+ComboBox.get_selected    fab_combobox_get_selected     int  : gui::ComboBox
+
+# ListBox methods
+ListBox.attach         fab_listbox_attach          void : gui::ListBox, gui::Window
+ListBox.set_position   fab_listbox_set_position    void : gui::ListBox, int, int
+ListBox.set_size       fab_listbox_set_size        void : gui::ListBox, int, int
+ListBox.set_bounds     fab_listbox_set_bounds      void : gui::ListBox, int, int, int, int
+ListBox.move           fab_listbox_move            void : gui::ListBox, int, int
+ListBox.resize         fab_listbox_resize          void : gui::ListBox, int, int
+ListBox.set_x          fab_listbox_set_x           void : gui::ListBox, int
+ListBox.set_y          fab_listbox_set_y           void : gui::ListBox, int
+ListBox.set_width      fab_listbox_set_width       void : gui::ListBox, int
+ListBox.set_height     fab_listbox_set_height      void : gui::ListBox, int
+ListBox.get_x          fab_listbox_get_x           int  : gui::ListBox
+ListBox.get_y          fab_listbox_get_y           int  : gui::ListBox
+ListBox.get_width      fab_listbox_get_width       int  : gui::ListBox
+ListBox.get_height     fab_listbox_get_height      int  : gui::ListBox
+ListBox.show           fab_listbox_show            void : gui::ListBox
+ListBox.hide           fab_listbox_hide            void : gui::ListBox
+ListBox.set_visible    fab_listbox_set_visible     void : gui::ListBox, bool
+ListBox.get_visible    fab_listbox_get_visible     bool : gui::ListBox
+ListBox.is_visible     fab_listbox_is_visible      bool : gui::ListBox
+ListBox.toggle_visible fab_listbox_toggle_visible  void : gui::ListBox
+ListBox.enable         fab_listbox_enable          void : gui::ListBox
+ListBox.disable        fab_listbox_disable         void : gui::ListBox
+ListBox.set_enabled    fab_listbox_set_enabled     void : gui::ListBox, bool
+ListBox.get_enabled    fab_listbox_get_enabled     bool : gui::ListBox
+ListBox.is_enabled     fab_listbox_is_enabled      bool : gui::ListBox
+ListBox.toggle_enabled fab_listbox_toggle_enabled  void : gui::ListBox
+ListBox.focus          fab_listbox_focus           void : gui::ListBox
+ListBox.is_clicked     fab_listbox_is_clicked      bool : gui::ListBox
+ListBox.is_changed     fab_listbox_is_changed      bool : gui::ListBox
+ListBox.reset_changed  fab_listbox_reset_changed   void : gui::ListBox
+ListBox.get_click_x    fab_listbox_get_click_x     int  : gui::ListBox
+ListBox.get_click_y    fab_listbox_get_click_y     int  : gui::ListBox
+ListBox.set_text        fab_listbox_set_text         void : gui::ListBox, string
+ListBox.get_text        fab_listbox_get_text         string : gui::ListBox
+ListBox.clear           fab_listbox_clear            void : gui::ListBox
+ListBox.add_item        fab_listbox_add_item         void : gui::ListBox, string
+ListBox.insert_item     fab_listbox_insert_item      void : gui::ListBox, int, string
+ListBox.remove_item     fab_listbox_remove_item      void : gui::ListBox, int
+ListBox.set_item        fab_listbox_set_item         void : gui::ListBox, int, string
+ListBox.get_item        fab_listbox_get_item         string : gui::ListBox, int
+ListBox.item_count      fab_listbox_item_count       int  : gui::ListBox
+ListBox.clear_items     fab_listbox_clear_items      void : gui::ListBox
+ListBox.set_selected    fab_listbox_set_selected     void : gui::ListBox, int
+ListBox.get_selected    fab_listbox_get_selected     int  : gui::ListBox
+
+# ProgressBar methods
+ProgressBar.attach         fab_progressbar_attach          void : gui::ProgressBar, gui::Window
+ProgressBar.set_position   fab_progressbar_set_position    void : gui::ProgressBar, int, int
+ProgressBar.set_size       fab_progressbar_set_size        void : gui::ProgressBar, int, int
+ProgressBar.set_bounds     fab_progressbar_set_bounds      void : gui::ProgressBar, int, int, int, int
+ProgressBar.move           fab_progressbar_move            void : gui::ProgressBar, int, int
+ProgressBar.resize         fab_progressbar_resize          void : gui::ProgressBar, int, int
+ProgressBar.set_x          fab_progressbar_set_x           void : gui::ProgressBar, int
+ProgressBar.set_y          fab_progressbar_set_y           void : gui::ProgressBar, int
+ProgressBar.set_width      fab_progressbar_set_width       void : gui::ProgressBar, int
+ProgressBar.set_height     fab_progressbar_set_height      void : gui::ProgressBar, int
+ProgressBar.get_x          fab_progressbar_get_x           int  : gui::ProgressBar
+ProgressBar.get_y          fab_progressbar_get_y           int  : gui::ProgressBar
+ProgressBar.get_width      fab_progressbar_get_width       int  : gui::ProgressBar
+ProgressBar.get_height     fab_progressbar_get_height      int  : gui::ProgressBar
+ProgressBar.show           fab_progressbar_show            void : gui::ProgressBar
+ProgressBar.hide           fab_progressbar_hide            void : gui::ProgressBar
+ProgressBar.set_visible    fab_progressbar_set_visible     void : gui::ProgressBar, bool
+ProgressBar.get_visible    fab_progressbar_get_visible     bool : gui::ProgressBar
+ProgressBar.is_visible     fab_progressbar_is_visible      bool : gui::ProgressBar
+ProgressBar.toggle_visible fab_progressbar_toggle_visible  void : gui::ProgressBar
+ProgressBar.enable         fab_progressbar_enable          void : gui::ProgressBar
+ProgressBar.disable        fab_progressbar_disable         void : gui::ProgressBar
+ProgressBar.set_enabled    fab_progressbar_set_enabled     void : gui::ProgressBar, bool
+ProgressBar.get_enabled    fab_progressbar_get_enabled     bool : gui::ProgressBar
+ProgressBar.is_enabled     fab_progressbar_is_enabled      bool : gui::ProgressBar
+ProgressBar.toggle_enabled fab_progressbar_toggle_enabled  void : gui::ProgressBar
+ProgressBar.focus          fab_progressbar_focus           void : gui::ProgressBar
+ProgressBar.is_clicked     fab_progressbar_is_clicked      bool : gui::ProgressBar
+ProgressBar.is_changed     fab_progressbar_is_changed      bool : gui::ProgressBar
+ProgressBar.reset_changed  fab_progressbar_reset_changed   void : gui::ProgressBar
+ProgressBar.get_click_x    fab_progressbar_get_click_x     int  : gui::ProgressBar
+ProgressBar.get_click_y    fab_progressbar_get_click_y     int  : gui::ProgressBar
+ProgressBar.set_value       fab_progressbar_set_value        void : gui::ProgressBar, int
+ProgressBar.get_value       fab_progressbar_get_value        int  : gui::ProgressBar
+ProgressBar.set_min         fab_progressbar_set_min          void : gui::ProgressBar, int
+ProgressBar.get_min         fab_progressbar_get_min          int  : gui::ProgressBar
+ProgressBar.set_max         fab_progressbar_set_max          void : gui::ProgressBar, int
+ProgressBar.get_max         fab_progressbar_get_max          int  : gui::ProgressBar
+ProgressBar.set_range       fab_progressbar_set_range        void : gui::ProgressBar, int, int
+
+# Slider methods
+Slider.attach         fab_slider_attach          void : gui::Slider, gui::Window
+Slider.set_position   fab_slider_set_position    void : gui::Slider, int, int
+Slider.set_size       fab_slider_set_size        void : gui::Slider, int, int
+Slider.set_bounds     fab_slider_set_bounds      void : gui::Slider, int, int, int, int
+Slider.move           fab_slider_move            void : gui::Slider, int, int
+Slider.resize         fab_slider_resize          void : gui::Slider, int, int
+Slider.set_x          fab_slider_set_x           void : gui::Slider, int
+Slider.set_y          fab_slider_set_y           void : gui::Slider, int
+Slider.set_width      fab_slider_set_width       void : gui::Slider, int
+Slider.set_height     fab_slider_set_height      void : gui::Slider, int
+Slider.get_x          fab_slider_get_x           int  : gui::Slider
+Slider.get_y          fab_slider_get_y           int  : gui::Slider
+Slider.get_width      fab_slider_get_width       int  : gui::Slider
+Slider.get_height     fab_slider_get_height      int  : gui::Slider
+Slider.show           fab_slider_show            void : gui::Slider
+Slider.hide           fab_slider_hide            void : gui::Slider
+Slider.set_visible    fab_slider_set_visible     void : gui::Slider, bool
+Slider.get_visible    fab_slider_get_visible     bool : gui::Slider
+Slider.is_visible     fab_slider_is_visible      bool : gui::Slider
+Slider.toggle_visible fab_slider_toggle_visible  void : gui::Slider
+Slider.enable         fab_slider_enable          void : gui::Slider
+Slider.disable        fab_slider_disable         void : gui::Slider
+Slider.set_enabled    fab_slider_set_enabled     void : gui::Slider, bool
+Slider.get_enabled    fab_slider_get_enabled     bool : gui::Slider
+Slider.is_enabled     fab_slider_is_enabled      bool : gui::Slider
+Slider.toggle_enabled fab_slider_toggle_enabled  void : gui::Slider
+Slider.focus          fab_slider_focus           void : gui::Slider
+Slider.is_clicked     fab_slider_is_clicked      bool : gui::Slider
+Slider.is_changed     fab_slider_is_changed      bool : gui::Slider
+Slider.reset_changed  fab_slider_reset_changed   void : gui::Slider
+Slider.get_click_x    fab_slider_get_click_x     int  : gui::Slider
+Slider.get_click_y    fab_slider_get_click_y     int  : gui::Slider
+Slider.set_value       fab_slider_set_value        void : gui::Slider, int
+Slider.get_value       fab_slider_get_value        int  : gui::Slider
+Slider.set_min         fab_slider_set_min          void : gui::Slider, int
+Slider.get_min         fab_slider_get_min          int  : gui::Slider
+Slider.set_max         fab_slider_set_max          void : gui::Slider, int
+Slider.get_max         fab_slider_get_max          int  : gui::Slider
+Slider.set_range       fab_slider_set_range        void : gui::Slider, int, int
+
+# Panel methods
+Panel.attach         fab_panel_attach          void : gui::Panel, gui::Window
+Panel.set_position   fab_panel_set_position    void : gui::Panel, int, int
+Panel.set_size       fab_panel_set_size        void : gui::Panel, int, int
+Panel.set_bounds     fab_panel_set_bounds      void : gui::Panel, int, int, int, int
+Panel.move           fab_panel_move            void : gui::Panel, int, int
+Panel.resize         fab_panel_resize          void : gui::Panel, int, int
+Panel.set_x          fab_panel_set_x           void : gui::Panel, int
+Panel.set_y          fab_panel_set_y           void : gui::Panel, int
+Panel.set_width      fab_panel_set_width       void : gui::Panel, int
+Panel.set_height     fab_panel_set_height      void : gui::Panel, int
+Panel.get_x          fab_panel_get_x           int  : gui::Panel
+Panel.get_y          fab_panel_get_y           int  : gui::Panel
+Panel.get_width      fab_panel_get_width       int  : gui::Panel
+Panel.get_height     fab_panel_get_height      int  : gui::Panel
+Panel.show           fab_panel_show            void : gui::Panel
+Panel.hide           fab_panel_hide            void : gui::Panel
+Panel.set_visible    fab_panel_set_visible     void : gui::Panel, bool
+Panel.get_visible    fab_panel_get_visible     bool : gui::Panel
+Panel.is_visible     fab_panel_is_visible      bool : gui::Panel
+Panel.toggle_visible fab_panel_toggle_visible  void : gui::Panel
+Panel.enable         fab_panel_enable          void : gui::Panel
+Panel.disable        fab_panel_disable         void : gui::Panel
+Panel.set_enabled    fab_panel_set_enabled     void : gui::Panel, bool
+Panel.get_enabled    fab_panel_get_enabled     bool : gui::Panel
+Panel.is_enabled     fab_panel_is_enabled      bool : gui::Panel
+Panel.toggle_enabled fab_panel_toggle_enabled  void : gui::Panel
+Panel.focus          fab_panel_focus           void : gui::Panel
+Panel.is_clicked     fab_panel_is_clicked      bool : gui::Panel
+Panel.is_changed     fab_panel_is_changed      bool : gui::Panel
+Panel.reset_changed  fab_panel_reset_changed   void : gui::Panel
+Panel.get_click_x    fab_panel_get_click_x     int  : gui::Panel
+Panel.get_click_y    fab_panel_get_click_y     int  : gui::Panel
+Panel.set_text       fab_panel_set_text        void : gui::Panel, string
+Panel.get_text       fab_panel_get_text        string : gui::Panel
+Panel.clear          fab_panel_clear           void : gui::Panel
+
+# Canvas methods
+Canvas.attach         fab_canvas_attach          void : gui::Canvas, gui::Window
+Canvas.set_position   fab_canvas_set_position    void : gui::Canvas, int, int
+Canvas.set_size       fab_canvas_set_size        void : gui::Canvas, int, int
+Canvas.set_bounds     fab_canvas_set_bounds      void : gui::Canvas, int, int, int, int
+Canvas.move           fab_canvas_move            void : gui::Canvas, int, int
+Canvas.resize         fab_canvas_resize          void : gui::Canvas, int, int
+Canvas.set_x          fab_canvas_set_x           void : gui::Canvas, int
+Canvas.set_y          fab_canvas_set_y           void : gui::Canvas, int
+Canvas.set_width      fab_canvas_set_width       void : gui::Canvas, int
+Canvas.set_height     fab_canvas_set_height      void : gui::Canvas, int
+Canvas.get_x          fab_canvas_get_x           int  : gui::Canvas
+Canvas.get_y          fab_canvas_get_y           int  : gui::Canvas
+Canvas.get_width      fab_canvas_get_width       int  : gui::Canvas
+Canvas.get_height     fab_canvas_get_height      int  : gui::Canvas
+Canvas.show           fab_canvas_show            void : gui::Canvas
+Canvas.hide           fab_canvas_hide            void : gui::Canvas
+Canvas.set_visible    fab_canvas_set_visible     void : gui::Canvas, bool
+Canvas.get_visible    fab_canvas_get_visible     bool : gui::Canvas
+Canvas.is_visible     fab_canvas_is_visible      bool : gui::Canvas
+Canvas.toggle_visible fab_canvas_toggle_visible  void : gui::Canvas
+Canvas.enable         fab_canvas_enable          void : gui::Canvas
+Canvas.disable        fab_canvas_disable         void : gui::Canvas
+Canvas.set_enabled    fab_canvas_set_enabled     void : gui::Canvas, bool
+Canvas.get_enabled    fab_canvas_get_enabled     bool : gui::Canvas
+Canvas.is_enabled     fab_canvas_is_enabled      bool : gui::Canvas
+Canvas.toggle_enabled fab_canvas_toggle_enabled  void : gui::Canvas
+Canvas.focus          fab_canvas_focus           void : gui::Canvas
+Canvas.is_clicked     fab_canvas_is_clicked      bool : gui::Canvas
+Canvas.is_changed     fab_canvas_is_changed      bool : gui::Canvas
+Canvas.reset_changed  fab_canvas_reset_changed   void : gui::Canvas
+Canvas.get_click_x    fab_canvas_get_click_x     int  : gui::Canvas
+Canvas.get_click_y    fab_canvas_get_click_y     int  : gui::Canvas
+Canvas.set_color     fab_canvas_set_color      void : gui::Canvas, int, int, int
+Canvas.set_color     fab_canvas_set_color_rgb  void : gui::Canvas, int
+Canvas.set_bg        fab_canvas_set_bg         void : gui::Canvas, int, int, int
+Canvas.set_bg        fab_canvas_set_bg_rgb     void : gui::Canvas, int
+Canvas.clear         fab_canvas_clear          void : gui::Canvas
+Canvas.draw_line     fab_canvas_draw_line      void : gui::Canvas, int, int, int, int
+Canvas.draw_rect     fab_canvas_draw_rect      void : gui::Canvas, int, int, int, int
+Canvas.fill_rect     fab_canvas_fill_rect      void : gui::Canvas, int, int, int, int
+Canvas.draw_circle   fab_canvas_draw_circle    void : gui::Canvas, int, int, int
+Canvas.fill_circle   fab_canvas_fill_circle    void : gui::Canvas, int, int, int
+Canvas.draw_text     fab_canvas_draw_text      void : gui::Canvas, int, int, string
