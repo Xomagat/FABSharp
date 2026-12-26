@@ -84,7 +84,7 @@ define main() -> int
         }
     }
 
-    delete name, agree, slider, canvas, win, tm;
+    delete name, agree, slider, canvas, win, tm, cp;
 
     return 0;
 }
