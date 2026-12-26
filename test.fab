@@ -20,7 +20,7 @@ define set_process(gui::Window* win, gui::ProgressBar* p, gui::Label* lb)
     while (!win->is_closed())
     {
         p->set_value(get_cpu_count());
-        lb->set_text("CPU: " + system_output("powershell -NoProfile -Command \"(Get-Process).Count\"").trim());
+        lb->set_text("CPU: " + get_cpu_count().to_str());
         sleep(1);
     }
 }
