@@ -15,16 +15,6 @@ define set_time(gui::Window* win, gui::Label* lb)
     }
 }
 
-define set_process(gui::Window* win, gui::ProgressBar* p, gui::Label* lb)
-{
-    while (!win->is_closed())
-    {
-        p->set_value(get_cpu_count());
-        lb->set_text("CPU: " + get_cpu_count().to_str());
-        sleep(1);
-    }
-}
-
 define main() -> int
 {
     gui::Window win = new gui::Window();
@@ -71,7 +61,9 @@ define main() -> int
     p.set_max(100);
 
     thread tm = spawn(set_time, &win, &time);
-    thread cp = spawn(set_process, &win, &p, &lb);
+
+    p.set_value(get_cpu_count());
+    lb.set_text("CPU: " + get_cpu_count().to_str());
 
     while (!win.is_closed())
     {
@@ -84,9 +76,9 @@ define main() -> int
         }
     }
 
-    tm.join(); cp.join();
+    tm.join();
 
-    delete name, agree, slider, canvas, win, tm, cp, time, lb, p;
+    delete name, agree, slider, canvas, win, tm, time, lb, p;
 
     return 0;
 }
