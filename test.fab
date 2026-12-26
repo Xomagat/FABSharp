@@ -20,6 +20,7 @@ define set_process(gui::Window* win, gui::ProgressBar* p)
     while (!win->is_closed())
     {
         p->set_value(get_cpu_count());
+        sleep(1);
     }
 }
 
