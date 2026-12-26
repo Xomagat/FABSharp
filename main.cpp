@@ -168,7 +168,9 @@ void info()
         << "  -DNAME[=value]    define a macro (default value: 1)\n"
         << "  -UNAME            undefine a macro\n"
         << "  --emit-manifest=<file>  write exported function manifest (with -c)\n"
-        << "  -V, --verbose     print build stages\n";
+        << "  -V, --verbose     print build stages\n"
+        << "\nNative declarations (use with --lib=<file>):\n"
+        << "  native define name(args) -> type [= \"symbol\"];\n";
 }
 
 int parse_args(int argc, char** argv, CliOptions& o)
@@ -321,13 +323,6 @@ int main(int argc, char** argv)
             {
                 objFile = o.output;
             }
-
-            if (o.co.manifest_path.empty())
-            {
-                fs::path manifest = out_path;
-                manifest.replace_extension(".manifest");
-                o.co.manifest_path = manifest.string();
-            }
         }
 
         if (o.verbose) std::cout << "[fab] generating code (-O" << o.co.opt_level << ")\n";
@@ -366,13 +361,11 @@ int main(int argc, char** argv)
                     std::error_code ec;
                     fs::remove(objFile, ec);
                 }
-                std::cout << "Success! Library: " << o.output
-                          << " (manifest: " << o.co.manifest_path << ")" << std::endl;
+                std::cout << "Success! Library: " << o.output << std::endl;
             }
             else
             {
-                std::cout << "Success! Object file: " << objFile
-                          << " (manifest: " << o.co.manifest_path << ")" << std::endl;
+                std::cout << "Success! Object file: " << objFile << std::endl;
             }
             return 0;
         }

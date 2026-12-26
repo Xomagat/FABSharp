@@ -86,6 +86,7 @@ private:
     Preprocessor* pp = nullptr;
 
     std::vector<std::unique_ptr<Statement>> pending_imports;
+    std::unordered_map<std::string, int> native_sym_count;
 
     std::vector<std::string> ns_stack;
     std::vector<std::string> usings;
@@ -131,6 +132,7 @@ private:
     std::unique_ptr<Statement> block();
 
     std::unique_ptr<FunctionDefineStatement> define_function(bool qualified = true, size_t stmt_begin = 0);
+    std::unique_ptr<Statement> native_define();
 
     std::unique_ptr<Expression> function();
     std::unique_ptr<Expression> expression();
