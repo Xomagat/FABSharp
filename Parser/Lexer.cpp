@@ -194,6 +194,7 @@ void Lexer::tokenize_word()
         {"auto",       token_type::TYPES},
         {"const",      token_type::CONST},
         {"class",      token_type::CLASS},
+        {"abstract",   token_type::ABSTRACT},
         {"new",        token_type::NEW},
         {"static",     token_type::STATIC},
         {"private",    token_type::PRIVATE},
@@ -214,6 +215,7 @@ void Lexer::tokenize_word()
         {"case",       token_type::CASE},
         {"default",    token_type::DEFAULT},
         {"is",         token_type::IS},
+        {"override",   token_type::OVERRIDE},
     };
 
     auto it = keywords.find(buffer);

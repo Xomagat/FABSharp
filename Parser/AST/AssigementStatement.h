@@ -516,6 +516,8 @@ inline llvm::Value* emit_object_alloc(CodegenContext& ctx, const std::string& cl
 {
     auto& b = ctx.builder;
     auto& cl = get_class(ctx, cls);
+    if (cl.is_abstract)
+        throw std::runtime_error("Cannot instantiate abstract class '" + cls + "'");
 
     auto* nullp = llvm::ConstantPointerNull::get(b.getPtrTy());
     auto* size = b.CreatePtrToInt(b.CreateGEP(cl.st, nullp, {b.getInt32(1)}), b.getInt64Ty());

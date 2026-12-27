@@ -19,6 +19,8 @@ struct MethodDecl
     std::vector<std::shared_ptr<Expression>> defaults;
     bool has_try = false;
     bool is_protected = false;
+    bool is_abstract = false;
+    bool is_override = false;
 };
 
 inline llvm::Value* emit_ctor_call(CodegenContext& ctx, const std::string& cls, llvm::Value* obj,
@@ -192,6 +194,30 @@ public:
     }
 };
 
+// Stub emitted for every abstract method: fails at runtime if called through
+// a vtable slot that was never overridden by a concrete derived class.
+class PureVirtualBody : public Statement
+{
+    std::string msg;
+
+public:
+    explicit PureVirtualBody(std::string m) : msg(std::move(m)) {}
+
+    void codegen(CodegenContext& ctx) const override
+    {
+        auto& b = ctx.builder;
+        auto putsFn = ctx.module.getOrInsertFunction("puts",
+            llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy()}, false));
+        auto exitFn = ctx.module.getOrInsertFunction("exit",
+            llvm::FunctionType::get(b.getVoidTy(), {b.getInt32Ty()}, false));
+        b.CreateCall(putsFn, {b.CreateGlobalStringPtr("Pure virtual method called: " + msg)});
+        auto* c = b.CreateCall(exitFn, {b.getInt32(1)});
+        c->setDoesNotReturn();
+        c->addFnAttr(llvm::Attribute::Cold);
+        b.CreateUnreachable();
+    }
+};
+
 class ClassDefineStatement : public Statement
 {
     std::string name;
@@ -202,10 +228,12 @@ class ClassDefineStatement : public Statement
     std::vector<MethodDecl> methods;
     std::vector<MethodDecl> ctors;
     bool is_struct_;
+    bool is_abstract_;
 
 public:
-    explicit ClassDefineStatement(std::string name, std::string parent = "", bool st = false)
-        : name(std::move(name)), parent(std::move(parent)), is_struct_(st) {}
+    explicit ClassDefineStatement(std::string name, std::string parent = "", bool st = false,
+                                  bool ab = false)
+        : name(std::move(name)), parent(std::move(parent)), is_struct_(st), is_abstract_(ab) {}
     void set_dtor(std::shared_ptr<Statement> b, bool ht = false) { dtor_body = std::move(b); dtor_has_try = ht; }
     void add_field(FieldInfo f)   { fields.push_back(std::move(f)); }
     void add_method(MethodDecl m) { methods.push_back(std::move(m)); }
@@ -230,18 +258,20 @@ public:
         ci.st = llvm::StructType::create(ctx.context, name);
         ci.parent = parent;
         ci.is_struct = is_struct_;
+        ci.is_abstract = is_abstract_;
         ci.off = is_struct_ ? 0 : 2;
 
         if (!parent.empty())
         {
             auto& p = get_class(ctx, parent);
-            ci.fields  = p.fields;
-            ci.methods = p.methods;
-            ci.vslots  = p.vslots;
-            ci.statics = p.statics;
-            ci.ctors   = p.ctors;
+            ci.fields    = p.fields;
+            ci.methods   = p.methods;
+            ci.vslots    = p.vslots;
+            ci.pure_keys = p.pure_keys;
+            ci.statics   = p.statics;
+            ci.ctors     = p.ctors;
         }
-        else if (!is_struct_) ci.vslots.push_back(nullptr);
+        else if (!is_struct_) { ci.vslots.push_back(nullptr); ci.pure_keys.push_back(""); }
 
         for (auto f : fields)
         {
@@ -310,13 +340,23 @@ public:
             auto key = mangle_name(m.name, m.arg_types);
             if (m.is_static)
             {
+                if (m.is_abstract)
+                    throw std::runtime_error("Static method '" + m.name + "' cannot be abstract!");
+                if (m.is_override)
+                    throw std::runtime_error("Static method '" + m.name + "' cannot be 'override'!");
                 auto* fn = make(m, name + ".static." + key);
                 ci.statics[key] = {fn, m.ret, m.arg_types, m.is_public, -1, true, m.arg_names, m.defaults};
                 ci.statics[key].owner = name;
                 ci.statics[key].is_protected = m.is_protected;
                 continue;
             }
-            auto* fn = make(m, name + "." + key);
+            if (m.is_override && !ci.methods.contains(key))
+                throw std::runtime_error("Method '" + m.name + "' marked 'override' does not override anything!");
+
+            // Abstract methods get a stub function in the vtable slot. A concrete
+            // override replaces the stub and clears the corresponding pure key.
+            auto* fn = m.is_abstract ? make(m, name + ".pure." + key)
+                                     : make(m, name + "." + key);
             int slot;
             auto it = ci.methods.find(key);
             if (it != ci.methods.end())
@@ -328,12 +368,35 @@ public:
                     throw std::runtime_error("Override of '" + m.name + "' cannot reduce access");
                 slot = it->second.slot;
                 ci.vslots[slot] = fn;
+                if (slot >= 0 && slot < (int)ci.pure_keys.size())
+                    ci.pure_keys[slot] = m.is_abstract ? key : "";
             }
-            else { slot = (int)ci.vslots.size(); ci.vslots.push_back(fn); }
+            else
+            {
+                slot = (int)ci.vslots.size();
+                ci.vslots.push_back(fn);
+                ci.pure_keys.push_back(m.is_abstract ? key : "");
+            }
 
             ci.methods[key] = {fn, m.ret, m.arg_types, m.is_public, slot, false, m.arg_names, m.defaults};
             ci.methods[key].owner = name;
             ci.methods[key].is_protected = m.is_protected;
+        }
+
+        std::vector<std::string> missing;
+        for (auto& k : ci.pure_keys)
+            if (!k.empty()) missing.push_back(k);
+        if (!missing.empty() && !is_abstract_)
+        {
+            std::string list;
+            for (size_t i = 0; i < missing.size(); ++i)
+            {
+                auto key = missing[i];
+                auto hash = key.find('#');
+                if (hash != std::string::npos) key.resize(hash);
+                list += (i ? ", " : "") + key;
+            }
+            throw std::runtime_error("Class '" + name + "' must be 'abstract' or implement: " + list);
         }
 
         auto* arrTy = llvm::ArrayType::get(b.getPtrTy(), ci.vslots.size());
@@ -366,7 +429,14 @@ public:
         {
             auto key = mangle_name(m.name, m.arg_types);
             auto& mi = m.is_static ? ci.statics.at(key) : ci.methods.at(key);
-            emit_function_body(ctx, mi.fn, name, m.arg_names, m.arg_types, m.ret, *m.body, m.is_static, m.has_try);
+            if (m.is_abstract)
+            {
+                PureVirtualBody stub(name + "." + m.name);
+                emit_function_body(ctx, mi.fn, name, m.arg_names, m.arg_types, m.ret, stub);
+            }
+            else
+                emit_function_body(ctx, mi.fn, name, m.arg_names, m.arg_types, m.ret,
+                                   *m.body, m.is_static, m.has_try);
         }
     }
 };
@@ -388,6 +458,8 @@ public:
         if (is_struct(cls)) throw std::runtime_error("Struct '" + cls + "' is a value: create it as Name(...), no 'new'");
 
         auto& ci = get_class(ctx, cls);
+        if (ci.is_abstract)
+            throw std::runtime_error("Cannot create an instance of abstract class '" + cls + "'");
         llvm::Value* obj = emit_object_alloc(ctx, cls);
 
         if (ci.ctors.empty())

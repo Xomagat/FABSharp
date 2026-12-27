@@ -45,13 +45,15 @@ std::vector<std::unique_ptr<Statement>> Parser::parse()
 {
     for (int i = 0; i + 1 < size; ++i)
     {
-        auto t = tokens[i].get_type();
+        int k = (tokens[i].get_type() == token_type::ABSTRACT) ? i + 1 : i;
+        if (k >= size) break;
+        auto t = tokens[k].get_type();
         if ((t == token_type::CLASS || t == token_type::STRUCT)
-            && tokens[i + 1].get_type() == token_type::WORDS
-            && (i + 2 >= size || tokens[i + 2].get_type() != token_type::LT))
+            && k + 1 < size && tokens[k + 1].get_type() == token_type::WORDS
+            && (k + 2 >= size || tokens[k + 2].get_type() != token_type::LT))
         {
-            class_names.insert(tokens[i + 1].get_text());
-            if (t == token_type::STRUCT) struct_names.insert(tokens[i + 1].get_text());
+            class_names.insert(tokens[k + 1].get_text());
+            if (t == token_type::STRUCT) struct_names.insert(tokens[k + 1].get_text());
         }
     }
 
@@ -72,6 +74,8 @@ std::vector<std::unique_ptr<Statement>> Parser::parse()
     for (int i = 0; i + 1 < size; ++i)
     {
         auto t = tokens[i].get_type();
+        int k = (t == token_type::ABSTRACT) ? i + 1 : i;
+        auto kt = (k < size) ? tokens[k].get_type() : token_type::eof;
 
         if (t == token_type::NAMESPACE && tokens[i + 1].get_type() == token_type::WORDS
             && (i == 0 || tokens[i - 1].get_type() != token_type::USE))
@@ -91,16 +95,16 @@ std::vector<std::unique_ptr<Statement>> Parser::parse()
             opened.push_back({depth + 1, cnt});
             i = j - 1;
         }
-        else if ((t == token_type::CLASS || t == token_type::STRUCT || t == token_type::ENUM)
-                && tokens[i + 1].get_type() == token_type::WORDS)
+        else if ((kt == token_type::CLASS || kt == token_type::STRUCT || kt == token_type::ENUM)
+                 && k + 1 < size && tokens[k + 1].get_type() == token_type::WORDS)
         {
             std::string q;
             for (auto& n : names) q += n + "::";
-            if (t == token_type::ENUM) { enum_names.insert(q + tokens[i + 1].get_text()); continue; }
-            if (i + 2 >= size || tokens[i + 2].get_type() != token_type::LT)
+            if (kt == token_type::ENUM) { enum_names.insert(q + tokens[k + 1].get_text()); continue; }
+            if (k + 2 >= size || tokens[k + 2].get_type() != token_type::LT)
             {
-                class_names.insert(q + tokens[i + 1].get_text());
-                if (t == token_type::STRUCT) struct_names.insert(q + tokens[i + 1].get_text());
+                class_names.insert(q + tokens[k + 1].get_text());
+                if (kt == token_type::STRUCT) struct_names.insert(q + tokens[k + 1].get_text());
             }
         }
         else if (t == token_type::LBRACKET) ++depth;
@@ -113,13 +117,13 @@ std::vector<std::unique_ptr<Statement>> Parser::parse()
             }
             --depth;
         }
-        else if ((t == token_type::CLASS || t == token_type::STRUCT)
-         && tokens[i + 1].get_type() == token_type::WORDS)
+        else if ((kt == token_type::CLASS || kt == token_type::STRUCT)
+                 && k + 1 < size && tokens[k + 1].get_type() == token_type::WORDS)
         {
             std::string q;
             for (auto& n : names) q += n + "::";
-            class_names.insert(q + tokens[i + 1].get_text());
-            if (t == token_type::STRUCT) struct_names.insert(q + tokens[i + 1].get_text());
+            class_names.insert(q + tokens[k + 1].get_text());
+            if (kt == token_type::STRUCT) struct_names.insert(q + tokens[k + 1].get_text());
         }
     }
 
@@ -302,6 +306,16 @@ std::unique_ptr<Statement> Parser::statement_impl()
         }
         case token_type::NATIVE: {
             return native_define();
+        }
+        case token_type::ABSTRACT: {
+            size_t stmt_begin = (size_t)pos;
+            consume(token_type::ABSTRACT);
+            if (get(0).get_type() == token_type::CLASS)
+            {
+                consume(token_type::CLASS);
+                return class_definition(false, stmt_begin, true);
+            }
+            throw FabError("'abstract' must be followed by 'class'", here());
         }
         case token_type::CLASS: {
             size_t stmt_begin = (size_t)pos;
@@ -776,8 +790,11 @@ std::unique_ptr<Statement> Parser::for_statement()
                                           std::move(increment), std::move(body));
 }
 
-std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_begin)
+std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_begin, bool is_abstract)
 {
+    if (is_abstract && is_struct)
+        throw FabError("Structs cannot be abstract!", here());
+
     std::string name = consume(token_type::WORDS).get_text();
     std::vector<std::string> tparams;
     if (match(token_type::LT))
@@ -857,7 +874,7 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_
     }
 
     consume(token_type::LBRACKET);
-    auto cls = std::make_unique<ClassDefineStatement>(full, parent, is_struct);
+    auto cls = std::make_unique<ClassDefineStatement>(full, parent, is_struct, is_abstract);
     bool is_public = is_struct;
     bool is_prot   = false;
     bool has_dtor  = false;
@@ -872,21 +889,40 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_
         }
         if (match(token_type::PUBLIC))    { consume(token_type::COLON); is_public = true;  is_prot = false; continue; }
 
+        bool abs = match(token_type::ABSTRACT);
+        bool ovr = match(token_type::OVERRIDE);
         bool st = match(token_type::STATIC);
         if (match(token_type::DEFINE))
         {
             if (is_struct) throw std::runtime_error("Struct methods are not supported yet!");
+            if (abs && !is_abstract)
+                throw std::runtime_error("Abstract method in non-abstract class '" + name
+                                         + "': declare 'abstract class " + name + "'!");
+            if (abs && st)
+                throw std::runtime_error("Abstract method cannot be static!");
 
-            auto fn = define_function(false);
+            auto fn = define_function(false, 0, abs || is_abstract);
+            bool pure = !fn->get_body();
+            if (abs && !pure)
+                throw std::runtime_error("Abstract method '" + fn->get_name() + "' cannot have a body!");
+            if (pure && !is_abstract)
+                throw std::runtime_error("Method '" + fn->get_name() + "' has no body: use 'abstract define' in an abstract class!");
+            if (pure && st)
+                throw std::runtime_error("Static method '" + fn->get_name() + "' cannot be abstract!");
+
             MethodDecl d{fn->get_type(), fn->get_name(), fn->get_arg_types(),
                          fn->get_arg_names(), fn->get_body(), is_public};
             d.is_static    = st;
             d.defaults     = fn->get_defaults();
             d.has_try      = fn->get_has_try();
             d.is_protected = is_prot;
+            d.is_abstract  = pure;
+            d.is_override  = ovr;
             cls->add_method(std::move(d));
             continue;
         }
+        if (abs) throw std::runtime_error("'abstract' must be followed by 'define'!");
+        if (ovr) throw std::runtime_error("'override' must be followed by 'define'!");
         if (st) throw std::runtime_error("'static' must be followed by 'define'!");
 
         if (match(token_type::TILDE))
@@ -1129,7 +1165,8 @@ std::unique_ptr<Statement> Parser::block()
     return std::make_unique<BlockStatement>(std::move(statements));
 }
 
-std::unique_ptr<FunctionDefineStatement> Parser::define_function(bool qualified, size_t stmt_begin)
+std::unique_ptr<FunctionDefineStatement> Parser::define_function(bool qualified, size_t stmt_begin,
+                                                                 bool allow_abstract)
 {
     std::string type = "void";
     std::string name = consume(token_type::WORDS).get_text();
@@ -1193,7 +1230,11 @@ std::unique_ptr<FunctionDefineStatement> Parser::define_function(bool qualified,
         type = parse_type();
 
     saw_try = false;
-    std::unique_ptr<Statement> body = statement_or_block();
+    std::unique_ptr<Statement> body;
+    if (allow_abstract && get(0).get_type() == token_type::SEMI)
+        consume(token_type::SEMI);   // pure abstract method declaration
+    else
+        body = statement_or_block();
 
     auto fn = std::make_unique<FunctionDefineStatement>(type, name, arg_type, arg_name, std::move(body));
     fn->set_defaults(std::move(arg_def));

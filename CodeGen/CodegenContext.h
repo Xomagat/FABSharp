@@ -69,12 +69,14 @@ struct ClassInfo
     std::vector<CtorInfo> ctors;
     llvm::Function* dtor = nullptr;
     std::vector<llvm::Function*> vslots;
+    std::vector<std::string> pure_keys; // parallel to vslots; non-empty = unimplemented abstract method
     llvm::GlobalVariable* vtable = nullptr;
 
     llvm::Function* init = nullptr;
     bool needs_init = false;
 
     bool is_struct = false;
+    bool is_abstract = false;
     int  off = 1;
 
     int field_index(const std::string& n) const

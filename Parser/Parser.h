@@ -127,14 +127,16 @@ private:
     std::unique_ptr<Statement> while_statement();
     std::unique_ptr<Statement> do_while_statement();
     std::unique_ptr<Statement> for_statement();
-    std::unique_ptr<Statement> class_definition(bool is_struct = false, size_t stmt_begin = 0);
+    std::unique_ptr<Statement> class_definition(bool is_struct = false, size_t stmt_begin = 0,
+                                                bool is_abstract = false);
     std::unique_ptr<Statement> enum_definition();
     std::unique_ptr<Statement> try_statement();
     std::unique_ptr<Statement> switch_statement();
     std::unique_ptr<Statement> statement_or_block();
     std::unique_ptr<Statement> block();
 
-    std::unique_ptr<FunctionDefineStatement> define_function(bool qualified = true, size_t stmt_begin = 0);
+    std::unique_ptr<FunctionDefineStatement> define_function(bool qualified = true, size_t stmt_begin = 0,
+                                                             bool allow_abstract = false);
     std::unique_ptr<Statement> native_define();
 
     std::unique_ptr<Expression> function();

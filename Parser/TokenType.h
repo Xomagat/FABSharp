@@ -55,6 +55,8 @@ enum token_type
     CASE,           // case
     DEFAULT,        // default
     IS,             // Command is
+    ABSTRACT,       // Abstract class or method
+    OVERRIDE,       // Explicit method override
 
     NULLVAL,        // Value null
     TRUEVAL,        // Value true
@@ -145,6 +147,8 @@ inline std::unordered_map<token_type, std::string> tokens_string = {
     {CASE,       "case"},
     {DEFAULT,    "default"},
     {IS,         "is"},
+    {ABSTRACT,   "abstract"},
+    {OVERRIDE,   "override"},
 
     {NULLVAL,    "null"},
     {TRUEVAL,    "true"},
