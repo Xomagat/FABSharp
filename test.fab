@@ -81,6 +81,7 @@ define show(Shape s)
 
 define main() -> int
 {
+//  Shape z = new Shape("Name");
     Shape a = new Circle("Circle", 2.0);
     Shape b = new Rectangle("Rect", 3.0, 4.0);
     NamedShape c = new Circle("Named", 1.0);
