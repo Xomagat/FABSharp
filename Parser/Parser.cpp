@@ -1,4 +1,4 @@
-﻿//
+//
 // Created by Xomagat on 07.08.2026.
 //
 
@@ -1596,9 +1596,23 @@ std::unique_ptr<Expression> Parser::primary_impl()
                                     || !resolve_class(chain_text(0, chain_len(0))).empty()
                                     || is_lib_type(get(0).get_text())));
 
-                std::unique_ptr<Expression> r = is_type
-                    ? std::make_unique<TypeOfExpression>(parse_type())
-                    : std::make_unique<TypeOfExpression>(expression());
+                std::unique_ptr<Expression> r;
+                if (is_type)
+                {
+                    r = std::make_unique<TypeOfExpression>(parse_type());
+                }
+                else
+                {
+                    auto expr = expression();
+                    bool full = false;
+                    if (match(token_type::COMMA))
+                    {
+                        if (match(token_type::TRUEVAL)) full = true;
+                        else if (match(token_type::FALSEVAL)) full = false;
+                        else throw std::runtime_error("type(..., full) expects true or false");
+                    }
+                    r = std::make_unique<TypeOfExpression>(std::move(expr), full);
+                }
 
                 consume(token_type::RPARENT);
                 return r;
