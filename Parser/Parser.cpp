@@ -1,4 +1,4 @@
-﻿//
+//
 // Created by Xomagat on 07.08.2026.
 //
 
@@ -299,6 +299,9 @@ std::unique_ptr<Statement> Parser::statement_impl()
             size_t stmt_begin = (size_t)pos;
             consume(token_type::DEFINE);
             return define_function(true, stmt_begin);
+        }
+        case token_type::NATIVE: {
+            return native_define();
         }
         case token_type::CLASS: {
             size_t stmt_begin = (size_t)pos;
@@ -1208,6 +1211,85 @@ std::unique_ptr<FunctionDefineStatement> Parser::define_function(bool qualified,
     return fn;
 }
 
+std::unique_ptr<Statement> Parser::native_define()
+{
+    consume(token_type::NATIVE);
+    if (!match(token_type::DEFINE))
+        throw FabError("Expected 'define' after 'native'", here());
+
+    std::string type = "void";
+    int nlen = chain_len(0);
+    if (!nlen)
+        throw FabError("Expected function name after 'native define'", here());
+    std::string name = chain_text(0, nlen);
+    pos += nlen;
+    if (name.find("::") == std::string::npos)
+        name = qualify(name);
+
+    consume(token_type::LPARENT);
+
+    std::vector<std::string> arg_type, arg_name, arg_def_text;
+    while (!match(token_type::RPARENT))
+    {
+        arg_type.push_back(parse_type());
+        arg_name.push_back(consume(token_type::WORDS).get_text());
+
+        if (match(token_type::EQ))
+        {
+            size_t from = pos;
+            expression();
+            std::string raw;
+            for (size_t i = from; i < (size_t)pos; ++i) raw += tokens[i].get_text();
+            arg_def_text.push_back(raw);
+        }
+        else
+        {
+            arg_def_text.push_back("");
+        }
+        match(token_type::COMMA);
+    }
+
+    if (match(token_type::ARROW))
+        type = parse_type();
+
+    std::string symbol;
+    if (match(token_type::EQ))
+    {
+        if (get(0).get_type() != token_type::TEXT)
+            throw FabError("Expected a string literal with the native symbol name after '='", here());
+        symbol = consume(token_type::TEXT).get_text();
+        if (symbol.empty())
+            throw FabError("Empty native symbol name", here());
+    }
+    else
+    {
+        int& n = native_sym_count[name];
+        symbol = n > 0 ? name + "." + std::to_string(n) : name;
+        ++n;
+    }
+
+    if (!match(token_type::SEMI))
+        throw FabError("You miss the ;", here());
+
+    StdlibFunctionInfo info{symbol, type, arg_type, arg_def_text, arg_name};
+    auto key = mangle_name(name, arg_type);
+    if (auto it = stdlib_symbols.find(key); it != stdlib_symbols.end() && it->second.symbol != symbol)
+        throw FabError("Function '" + name + "' with these arguments is already declared", here());
+    stdlib_symbols[key] = info;
+
+    size_t first_def = 0;
+    for (size_t i = 0; i < arg_def_text.size(); ++i)
+        if (arg_def_text[i].empty()) first_def = i + 1;
+
+    for (size_t n = first_def; n < arg_type.size(); ++n)
+    {
+        std::vector<std::string> sub(arg_type.begin(), arg_type.begin() + n);
+        stdlib_symbols.emplace(mangle_name(name, sub), info);
+    }
+
+    return nullptr;
+}
+
 std::unique_ptr<Expression> Parser::function()
 {
     auto basic_string = consume(token_type::WORDS).get_text();
@@ -1675,9 +1757,23 @@ std::unique_ptr<Expression> Parser::primary_impl()
                                     || !resolve_class_template(chain_text(0, chain_len(0))).empty()
                                     || is_lib_type(get(0).get_text())));
 
-                std::unique_ptr<Expression> r = is_type
-                    ? std::make_unique<TypeOfExpression>(parse_type())
-                    : std::make_unique<TypeOfExpression>(expression());
+                std::unique_ptr<Expression> r;
+                if (is_type)
+                {
+                    r = std::make_unique<TypeOfExpression>(parse_type());
+                }
+                else
+                {
+                    auto expr = expression();
+                    bool full = false;
+                    if (match(token_type::COMMA))
+                    {
+                        if (match(token_type::TRUEVAL)) full = true;
+                        else if (match(token_type::FALSEVAL)) full = false;
+                        else throw std::runtime_error("type(..., full) expects true or false");
+                    }
+                    r = std::make_unique<TypeOfExpression>(std::move(expr), full);
+                }
 
                 consume(token_type::RPARENT);
                 return r;
@@ -2279,6 +2375,7 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
         std::string recv = type;
         if (type == "list<T>")   type = "list";
         if (type == "dict<K,V>") type = "dict";
+        if (type == "set<T>")    type = "set";
 
         // Resolve a short receiver type like "Window" to a namespaced lib type "gui::Window".
         auto resolve_lib_type_name = [](const std::string& t) -> std::string {

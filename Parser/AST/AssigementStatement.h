@@ -971,7 +971,7 @@ private:
         else
             b.CreateStore(val, gv);
 
-        ctx.globals[key] = {gv, real, is_const};
+        ctx.globals[key] = {gv, real, is_const, is_static};
 
         if (!saved) { ctx.init_tail = b.GetInsertBlock(); b.ClearInsertionPoint(); }
     }

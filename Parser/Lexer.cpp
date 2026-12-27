@@ -174,6 +174,7 @@ void Lexer::tokenize_word()
         {"break",      token_type::BREAK},
         {"continue",   token_type::CONTINUE},
         {"define",     token_type::DEFINE},
+        {"native",     token_type::NATIVE},
         {"return",     token_type::RETURN},
         {"null",       token_type::NULLVAL},
         {"true",       token_type::TRUEVAL},

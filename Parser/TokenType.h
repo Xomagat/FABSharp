@@ -32,6 +32,7 @@ enum token_type
     BREAK,          // For loop command (break)
     CONTINUE,       // For loop command (continue)
     DEFINE,         // Functions command (define)
+    NATIVE,         // Native/external declaration
     RETURN,         // Functions command (return)
     CLASS,          // Class
     NEW,            // New class
@@ -123,6 +124,7 @@ inline std::unordered_map<token_type, std::string> tokens_string = {
     {BREAK,      "break"},
     {CONTINUE,   "continue"},
     {DEFINE,     "define"},
+    {NATIVE,     "native"},
     {RETURN,     "return"},
     {CLASS,      "class"},
     {NEW,        "new"},

@@ -128,15 +128,59 @@ class TypeOfExpression : public Expression
 {
     std::unique_ptr<Expression> expr;
     std::string direct_type;
+    bool full = false;
 
 public:
-    explicit TypeOfExpression(std::unique_ptr<Expression> e) : expr(std::move(e)) {}
+    explicit TypeOfExpression(std::unique_ptr<Expression> e, bool full = false) : expr(std::move(e)), full(full) {}
     explicit TypeOfExpression(std::string t) : direct_type(std::move(t)) {}
+
+    void set_full(bool v) { full = v; }
 
     llvm::Value* codegen(CodegenContext& ctx) const override
     {
         if (!direct_type.empty())
             return ctx.builder.CreateGlobalStringPtr(direct_type);
+
+        if (full)
+        {
+            std::string name = expr->var_name();
+            if (!name.empty())
+            {
+                auto it = ctx.variables.find(name);
+                if (it != ctx.variables.end())
+                {
+                    auto vt = ctx.var_types.find(name);
+                    std::string t = vt != ctx.var_types.end() ? vt->second : "unknown";
+                    bool is_const = ctx.const_vars.contains(name) || is_const_qualified(t);
+                    if (is_const && !is_const_qualified(t)) t = "const " + t;
+                    return ctx.builder.CreateGlobalStringPtr(t);
+                }
+
+                auto self = ctx.variables.find("this");
+                if (self != ctx.variables.end())
+                {
+                    auto vtThis = ctx.var_types.find("this");
+                    if (vtThis != ctx.var_types.end())
+                    {
+                        auto& ci = get_class(ctx, vtThis->second);
+                        int idx = ci.field_index(name);
+                        if (idx >= 0)
+                            return ctx.builder.CreateGlobalStringPtr(ci.fields[idx].type);
+                    }
+                }
+
+                auto* g = find_global(ctx, name);
+                if (g)
+                {
+                    std::string t = g->type;
+                    bool is_const = g->is_const || is_const_qualified(t);
+                    if (is_const && !is_const_qualified(t)) t = "const " + t;
+                    if (g->is_static) t = "static " + t;
+                    return ctx.builder.CreateGlobalStringPtr(t);
+                }
+            }
+        }
+
         llvm::Value* v = expr->codegen(ctx);
         return ctx.builder.CreateGlobalStringPtr(type_of(ctx, v));
     }

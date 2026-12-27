@@ -15,7 +15,7 @@
 class Expression;
 class Statement;
 
-struct GlobalInfo { llvm::GlobalVariable* gv; std::string type; bool is_const; };
+struct GlobalInfo { llvm::GlobalVariable* gv; std::string type; bool is_const; bool is_static = false; };
 
 struct CtorInfo
 {
