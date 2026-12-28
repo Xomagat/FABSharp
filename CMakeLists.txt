@@ -130,6 +130,7 @@ add_library(fabstd STATIC
         lib/libs/json.cpp
         lib/libs/net.cpp
         lib/libs/gui.cpp
+        lib/libs/process.cpp
 )
 
 if (MSVC)

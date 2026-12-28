@@ -2381,7 +2381,9 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
                 throw std::runtime_error("Manifest: static " + fab_name + " must look like Class.method");
 
             std::string cls = fab_name.substr(0, d), name = fab_name.substr(d + 1);
-            if (class_names.contains(cls) || lib_types.contains(cls))
+            // A lib class may also expose static methods (e.g. process.get_current()).
+            // Only a user-defined Fab class with the same name is a conflict.
+            if (class_names.contains(cls))
                 throw std::runtime_error("Manifest: type " + cls + " already exists");
 
             static_classes.insert(cls);

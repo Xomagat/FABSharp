@@ -1,0 +1,119 @@
+# Process management v0.1
+# Created on 27.12.2026
+
+class process free fab_process_free new process_new
+
+# Priority classes (Windows values; mapped to nice values on POSIX)
+const PRIORITY_IDLE          int 64
+const PRIORITY_BELOW_NORMAL  int 16384
+const PRIORITY_NORMAL        int 32
+const PRIORITY_ABOVE_NORMAL  int 32768
+const PRIORITY_HIGH          int 128
+const PRIORITY_REALTIME      int 256
+const PRIORITY_MIN           int 64
+const PRIORITY_MAX           int 256
+
+# Process states
+const STATE_NEW     int 0
+const STATE_RUNNING int 1
+const STATE_EXITED  int 2
+const STATE_UNKNOWN int 3
+
+# Poll result bit flags
+const POLL_STDOUT int 1
+const POLL_STDERR int 2
+const POLL_EXIT   int 4
+
+# Construction and static queries
+process_new                  fab_proc_new               process       : string:file_name="", string:arguments="", string:working_directory=""
+static process.start         fab_proc_static_start      process       : string:file, string:arguments=""
+static process.get_current   fab_proc_get_current       process       :
+static process.get_by_id     fab_proc_get_by_id         process       : long
+static process.get_all       fab_proc_get_all           list<process> :
+static process.get_by_name   fab_proc_get_by_name       list<process> : string
+static process.get_current_id fab_proc_get_current_id   long          :
+static process.is_running    fab_proc_is_running_pid    bool          : long
+static process.priority_name fab_proc_priority_name     string        : int
+static process.error         fab_proc_error             string        :
+static process.error_code    fab_proc_error_code        int           :
+static process.clear_error   fab_proc_clear_error       void          :
+static process.free_all      fab_proc_free_list         void          : list<process>
+
+# StartInfo properties (configure before start)
+prop process.file_name         string fab_proc_get_file_name         fab_proc_set_file_name
+prop process.arguments         string fab_proc_get_arguments         fab_proc_set_arguments
+prop process.working_directory string fab_proc_get_working_directory fab_proc_set_working_directory
+prop process.redirect_stdin    bool   fab_proc_get_redirect_stdin    fab_proc_set_redirect_stdin
+prop process.redirect_stdout   bool   fab_proc_get_redirect_stdout   fab_proc_set_redirect_stdout
+prop process.redirect_stderr   bool   fab_proc_get_redirect_stderr   fab_proc_set_redirect_stderr
+prop process.merge_stderr      bool   fab_proc_get_merge_stderr      fab_proc_set_merge_stderr
+prop process.create_no_window  bool   fab_proc_get_create_no_window  fab_proc_set_create_no_window
+prop process.use_shell         bool   fab_proc_get_use_shell         fab_proc_set_use_shell
+
+# Identity and state (read-only)
+prop process.command_line  string fab_proc_get_command_line  -
+prop process.name          string fab_proc_get_name          -
+prop process.path          string fab_proc_get_path          -
+prop process.id            long   fab_proc_get_id            -
+prop process.state         int    fab_proc_get_state         -
+prop process.is_running    bool   fab_proc_is_running        -
+prop process.has_exited    bool   fab_proc_has_exited        -
+prop process.exit_code     int    fab_proc_get_exit_code     -
+prop process.last_error    string fab_proc_get_last_error    -
+
+# Priority
+prop process.priority      int    fab_proc_get_priority      fab_proc_set_priority
+prop process.nice          int    fab_proc_get_nice          fab_proc_set_nice
+
+# Resource and diagnostic properties (read-only)
+prop process.start_time    long   fab_proc_get_start_time    -
+prop process.working_set   long   fab_proc_get_working_set   -
+prop process.private_memory long  fab_proc_get_private_memory -
+prop process.virtual_memory long  fab_proc_get_virtual_memory -
+prop process.cpu_time      long   fab_proc_get_cpu_time      -
+prop process.user_time     long   fab_proc_get_user_time     -
+prop process.kernel_time   long   fab_proc_get_kernel_time   -
+prop process.cpu_usage     double fab_proc_get_cpu_usage    -
+prop process.thread_count  int    fab_proc_get_thread_count  -
+prop process.handle_count  int    fab_proc_get_handle_count  -
+prop process.page_faults   long   fab_proc_get_page_faults   -
+prop process.io_read_bytes long   fab_proc_get_io_read_bytes -
+prop process.io_write_bytes long  fab_proc_get_io_write_bytes -
+
+# Lifecycle
+process.start         fab_proc_start                 bool : process
+process.kill          fab_proc_kill_code             bool : process, int:exit_code=1
+process.terminate     fab_proc_terminate             bool : process
+process.signal        fab_proc_signal                bool : process, int:sig
+process.wait          fab_proc_wait_timeout          bool : process, int:timeout_ms=-1
+process.wait_for_exit fab_proc_wait_for_exit_timeout int  : process, int:timeout_ms=-1
+process.refresh       fab_proc_refresh               bool : process
+process.detach        fab_proc_detach                void : process
+
+# Per-process environment overrides (used on start)
+process.set_env       fab_proc_set_env               bool : process, string, string
+process.unset_env     fab_proc_unset_env             bool : process, string
+process.clear_env     fab_proc_clear_env             void : process
+
+# Input / output interception
+process.read_stdout      fab_proc_read_stdout_n     string : process, int:max_bytes=0
+process.read_stdout_line fab_proc_read_stdout_line  string : process
+process.read_stderr      fab_proc_read_stderr_n     string : process, int:max_bytes=0
+process.read_stderr_line fab_proc_read_stderr_line  string : process
+process.write_stdin      fab_proc_write_stdin       int    : process, string
+process.write_stdin_line fab_proc_write_stdin_line  bool   : process, string
+process.close_stdin      fab_proc_close_stdin       bool   : process
+prop process.stdout_eof  bool fab_proc_stdout_eof    -
+prop process.stderr_eof  bool fab_proc_stderr_eof    -
+process.read_all_output  fab_proc_read_all_output   string : process
+process.read_all_error   fab_proc_read_all_error    string : process
+process.combined_output  fab_proc_combined_output   string : process
+process.poll             fab_proc_poll_timeout      int    : process, int:timeout_ms=0
+process.set_stdin_file   fab_proc_set_stdin_file    bool   : process, string
+process.set_stdout_file  fab_proc_set_stdout_file   bool   : process, string
+process.set_stderr_file  fab_proc_set_stderr_file   bool   : process, string
+
+# Diagnostics
+process.diagnostics   fab_proc_diagnostics           string : process
+process.to_str        fab_proc_to_str                string : process
+process.clear_error   fab_proc_clear_instance_error  void   : process

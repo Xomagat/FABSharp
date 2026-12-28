@@ -1,98 +1,41 @@
-// Тест абстрактных классов и override
-
-abstract class Shape
-{
-protected:
-    string name;
-
-public:
-    Shape(string n)
-    {
-        this.name = n;
-    }
-
-    abstract define area() -> double;
-
-    define describe() -> string
-    {
-        return this.name + ": area = " + this.area().to_str();
-    }
-}
-
-abstract class NamedShape : Shape
-{
-public:
-    NamedShape(string n) : Shape(n)
-    {
-    }
-
-    // area() остаётся нереализованной — это разрешено, класс тоже abstract
-    define has_name() -> bool
-    {
-        return !this.name.empty();
-    }
-}
-
-class Circle : NamedShape
-{
-private:
-    double radius;
-
-public:
-    Circle(string n, double r) : NamedShape(n)
-    {
-        this.radius = r;
-    }
-
-    override define area() -> double
-    {
-        return 3.14159 * this.radius * this.radius;
-    }
-}
-
-class Rectangle : Shape
-{
-private:
-    double w;
-    double h;
-
-public:
-    Rectangle(string n, double width, double height) : Shape(n)
-    {
-        this.w = width;
-        this.h = height;
-    }
-
-    override define area() -> double
-    {
-        return this.w * this.h;
-    }
-
-    override define describe() -> string
-    {
-        return this.name + ": " + this.w.to_str() + "x" + this.h.to_str();
-    }
-}
-
-define show(Shape s)
-{
-    writeln s.describe();
-}
+use process;
+use system;
 
 define main() -> int
 {
-//  Shape z = new Shape("Name");
-    Shape a = new Circle("Circle", 2.0);
-    Shape b = new Rectangle("Rect", 3.0, 4.0);
-    NamedShape c = new Circle("Named", 1.0);
+    writeln "=== process test ===";
 
-    show(a);                       // Circle: area = 12.56636
-    show(b);                       // Rect: 3x4
-    show(c);                       // Named: area = 3.14159
-    writeln c.has_name();          // true (метод промежуточного абстрактного класса)
+    process cur = process.get_current();
+    writeln $"self: id={cur.id} name={cur.name} state={cur.state} priority={process.priority_name(cur.priority)}";
+    delete cur;
 
-    delete a;
-    delete b;
-    delete c;
+    bool win = get_platform() == "windows";
+    string exe  = win ? "cmd.exe" : "/bin/sh";
+    string args = win ? "/C echo hello_fab & echo error_fab 1>&2"
+                      : "-c 'echo hello_fab; echo error_fab >&2'";
+
+    process p = new process(exe, args);
+    p.redirect_stdout = true;
+    p.redirect_stderr = true;
+    if (!p.start())
+    {
+        writeln $"start failed: {p.last_error}";
+        delete p;
+        return 1;
+    }
+    writeln $"stdout=[{p.read_all_output()}]";
+    writeln $"stderr=[{p.read_all_error()}]";
+    writeln $"exit={p.wait_for_exit()} has_exited={p.has_exited} cpu_ms={p.cpu_time} mem={p.working_set}";
+    delete p;
+
+    process byid = process.get_by_id(process.get_current_id());
+    writeln $"by_id={byid.to_str()}";
+    delete byid;
+
+    list<process> all = process.get_all();
+    writeln $"total processes: {all.length()}";
+    process.free_all(all);
+
+    writeln "OK";
     return 0;
 }
