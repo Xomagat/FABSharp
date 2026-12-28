@@ -11,11 +11,16 @@ find_package(LLVM REQUIRED CONFIG)
 
 if (NOT WIN32)
     find_library(ZSTD_STATIC NAMES libzstd.a REQUIRED)
-endif()
 
-if (MSVC)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
-    add_compile_definitions(_ITERATOR_DEBUG_LEVEL=0)
+    foreach(t zstd::libzstd_shared zstd::libzstd_static)
+        if (TARGET ${t})
+            set_target_properties(${t} PROPERTIES
+                    IMPORTED_LOCATION "${ZSTD_STATIC}"
+                    IMPORTED_LOCATION_NONE "${ZSTD_STATIC}"
+                    IMPORTED_LOCATION_DEBUG "${ZSTD_STATIC}"
+                    IMPORTED_LOCATION_RELEASE "${ZSTD_STATIC}")
+        endif()
+    endforeach()
 endif()
 
 foreach(t zstd::libzstd_shared zstd::libzstd_static)
@@ -153,7 +158,7 @@ target_link_libraries(fab ${llvm_libs})
 if (MINGW)
     target_link_options(fab PRIVATE -static-libgcc -static-libstdc++)
 elseif (UNIX AND NOT APPLE)
-    target_link_options(fab PRIVATE -static -s)
+    target_link_options(fab PRIVATE -static-libgcc -static-libstdc++ -s)
 endif()
 
 add_dependencies(fab fabstd)
