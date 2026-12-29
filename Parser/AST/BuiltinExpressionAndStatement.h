@@ -475,6 +475,55 @@ public:
 
         if (src == type) return val;
 
+        std::string tg = strip_type_const(type);
+        std::string s_src = strip_type_const(src);
+
+        if (is_interface(tg) || (is_class(tg) && !is_struct(tg)))
+        {
+            llvm::Value* v = wrap_native_if_needed(ctx, val, tg, expr.get());
+            std::string vsrc = strip_type_const(type_of(ctx, v));
+            if (is_lib_type(vsrc) || (!is_class(vsrc) && !is_interface(vsrc)))
+                throw std::runtime_error("Cannot cast '" + src + "' to '" + type + "'!");
+
+            llvm::Value* ok = emit_ref_is_instance(ctx, v, tg, true);
+            emit_fail_if(ctx, b.CreateNot(ok), "Invalid cast: cannot cast '" + src + "' to '" + type + "'");
+            return tag(ctx, v, tg);
+        }
+
+        if (is_lib_type(tg) && (is_interface(s_src) || is_lib_type(s_src)))
+        {
+            if (is_lib_type(s_src))
+            {
+                if (lib_is_a(s_src, tg)) return val;
+                throw std::runtime_error("Cannot cast '" + src + "' to '" + type + "'!");
+            }
+
+            llvm::Value* ok = emit_ref_is_instance(ctx, val, tg, true);
+            emit_fail_if(ctx, b.CreateNot(ok), "Invalid cast: cannot cast '" + src + "' to '" + type + "'");
+
+            llvm::Function* fn = b.GetInsertBlock()->getParent();
+            auto* nnBB  = llvm::BasicBlock::Create(ctx.context, "unwrap.nonnull", fn);
+            auto* nlBB  = llvm::BasicBlock::Create(ctx.context, "unwrap.null", fn);
+            auto* endBB = llvm::BasicBlock::Create(ctx.context, "unwrap.end", fn);
+            b.CreateCondBr(b.CreateIsNull(val), nlBB, nnBB);
+
+            b.SetInsertPoint(nnBB);
+            // Field 2 in {ptr vtable; i64 rc; ptr handle} is at byte offset 16.
+            llvm::Value* h = b.CreateLoad(b.getPtrTy(), b.CreateConstGEP1_32(b.getInt8Ty(), val, 16));
+            llvm::BasicBlock* nnEnd = b.GetInsertBlock();
+            b.CreateBr(endBB);
+
+            b.SetInsertPoint(nlBB);
+            llvm::Value* hn = llvm::ConstantPointerNull::get(b.getPtrTy());
+            b.CreateBr(endBB);
+
+            b.SetInsertPoint(endBB);
+            auto* phi = b.CreatePHI(b.getPtrTy(), 2, "handle");
+            phi->addIncoming(h, nnEnd);
+            phi->addIncoming(hn, nlBB);
+            return tag(ctx, phi, tg);
+        }
+
         bool dst_num = dst->isIntegerTy() || dst->isFloatingPointTy();
         bool src_num = st->isIntegerTy()  || st->isFloatingPointTy();
 

@@ -98,6 +98,37 @@ private:
             return emit_named_call(ctx, args, names, cands, what);
         }
 
+        if (is_interface(recv_type))
+        {
+            auto iit = ctx.interfaces.find(recv_type);
+            if (iit == ctx.interfaces.end())
+                throw std::runtime_error("Unknown interface '" + recv_type + "'");
+            for (auto& [key, mi] : iit->second.methods)
+            {
+                if (!key.starts_with(name + "#")) continue;
+
+                NamedCand c;
+                c.types = mi.args;
+                c.names = mi.names;
+                c.names.resize(mi.args.size());
+                c.has_default.assign(mi.args.size(), false);
+                c.make_default = [](CodegenContext&, size_t) -> llvm::Value* { return nullptr; };
+
+                MethodInfo mic = mi;
+                std::string mname = name;
+                c.emit = [self, mic, mname](CodegenContext& cx, std::vector<llvm::Value*>& v) -> llvm::Value*
+                {
+                    std::vector<llvm::Value*> cargs{self};
+                    cargs.insert(cargs.end(), v.begin(), v.end());
+                    return emit_virtual_call(cx, self, mic, cargs, true, mname);
+                };
+                cands.push_back(std::move(c));
+            }
+            if (cands.empty())
+                throw std::runtime_error("Interface '" + recv_type + "' has no method '" + name + "'");
+            return emit_named_call(ctx, args, names, cands, what);
+        }
+
         if (recv_type.starts_with("list<") && is_struct(list_elem(recv_type)))
             throw std::runtime_error("Named arguments are not supported for list<" + list_elem(recv_type) + "> methods");
         if (recv_type.starts_with("dict<") && is_struct(dict_kv(recv_type).second))
@@ -136,6 +167,7 @@ private:
                 add(info);
             }
             emit_null_check(ctx, self, "Null reference: method '" + name + "'");
+            if (is_list) check_list_method(recv_type, name);
         }
         else
         {
@@ -173,11 +205,11 @@ public:
     llvm::Value* codegen(CodegenContext& ctx) const override
     {
         llvm::Value* self = receiver->codegen(ctx);
-        std::string recv_type = type_of(ctx, self);
+        std::string recv_type = strip_type_const(type_of(ctx, self));
 
         if (is_struct(recv_type)) throw std::runtime_error("Struct methods are not supported yet");
 
-        if (has_named() || is_class(recv_type)) return codegen_named(ctx, self, recv_type);
+        if (has_named() || is_class(recv_type) || is_interface(recv_type)) return codegen_named(ctx, self, recv_type);
 
         std::vector<llvm::Value*> vals{self};
         std::vector<std::string> tail_types;
@@ -252,6 +284,14 @@ public:
             fix(info.return_type);
 
             emit_null_check(ctx, self, "Null reference: method '" + name + "'");
+            if (is_list) check_list_method(recv_type, name);
+            for (size_t i = 1; i < vals.size() && i < info.arg_types.size(); ++i)
+                if (is_interface(info.arg_types[i]) && !llvm::isa<llvm::ConstantPointerNull>(vals[i]))
+                {
+                    vals[i] = wrap_native_if_needed(ctx, vals[i], info.arg_types[i],
+                                                    (i - 1 < args.size()) ? args[i - 1].get() : nullptr);
+                    check_class_assign(ctx, vals[i], info.arg_types[i]);
+                }
 
             llvm::Value* r = FunctionalExpression::emit_stdlib_call(ctx, info, vals);
             if (is_list && is_rc_type(list_elem(recv_type))

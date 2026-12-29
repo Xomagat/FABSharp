@@ -1,41 +1,369 @@
-use process;
 use system;
+
+// Basic interface + virtual dispatch + implicit upcasts.
+interface IFoo {
+    define id() -> int;
+    define to_str() -> string;
+    define describe(string prefix) -> string;
+}
+
+interface INamed {
+    define name() -> string;
+}
+
+interface IExtra {
+    define extra() -> int;
+}
+
+class Dog : IFoo, INamed {
+public:
+    int num;
+    Dog(int n) { this.num = n; }
+    define id() -> int { return this.num; }
+    define name() -> string { return "dog"; }
+    define to_str() -> string { return $"Dog({this.num})"; }
+    define describe(string prefix) -> string { return $"{prefix}:Dog({this.num})"; }
+    define bark() -> string { return $"bark-{this.num}"; }
+}
+
+class Cat : IFoo, INamed {
+public:
+    int lives;
+    Cat(int l) { this.lives = l; }
+    override define id() -> int { return 100 + this.lives; }
+    define name() -> string { return "cat"; }
+    define to_str() -> string { return $"Cat({this.lives})"; }
+    define describe(string prefix) -> string { return $"{prefix}:Cat({this.lives})"; }
+}
+
+// Multiple interfaces + inheritance of interfaces + shared signature in unrelated bases.
+interface IA {
+    define a() -> int;
+    define shared() -> int;
+}
+
+interface IB {
+    define b() -> int;
+    define shared() -> int;
+}
+
+interface IAB : IA, IB {
+    define both() -> int;
+}
+
+class Multi : IA, IB, INamed {
+public:
+    define a() -> int { return 1; }
+    define b() -> int { return 2; }
+    define shared() -> int { return 12; }
+    define name() -> string { return "multi"; }
+}
+
+class Both : IAB {
+public:
+    define a() -> int { return 10; }
+    define b() -> int { return 20; }
+    override define shared() -> int { return 30; }
+    define both() -> int { return 30; }
+}
+
+// Base class implements interface, derived class inherits interface and overrides method.
+class BaseShape : IFoo {
+public:
+    int base_id;
+    BaseShape(int id) { this.base_id = id; }
+    define id() -> int { return this.base_id; }
+    define to_str() -> string { return $"Base({this.base_id})"; }
+    define describe(string prefix) -> string { return $"{prefix}:Base({this.base_id})"; }
+    define extra_info() -> int { return 5; }
+}
+
+class DerivedShape : BaseShape, IExtra {
+public:
+    DerivedShape(int id) : BaseShape(id) {}
+    override define id() -> int { return this.base_id * 10; }
+    define to_str() -> string { return $"Derived({this.base_id})"; }
+    define extra() -> int { return 77; }
+}
+
+// Abstract class partially implementing an interface; concrete subclass completes it.
+interface IRunner {
+    define run() -> int;
+    define label() -> string;
+}
+
+abstract class PartialRunner : IRunner {
+public:
+    define label() -> string { return "partial"; }
+    abstract define run() -> int;
+}
+
+class FullRunner : PartialRunner {
+public:
+    override define run() -> int { return 555; }
+    override define label() -> string { return "full"; }
+}
+
+// Holder class with interface field and constructor argument upcast.
+class Holder {
+public:
+    IFoo item;
+    Holder(IFoo it) { this.item = it; }
+    define item_id() -> int { return this.item.id(); }
+    define replace(IFoo next) -> void { this.item = next; }
+}
+
+// Generic interface instantiated with int and string.
+interface IBox<T> {
+    define put(T value) -> void;
+    define get() -> T;
+    define empty() -> bool;
+}
+
+class IntBox : IBox<int> {
+public:
+    int v;
+    IntBox() { this.v = 0; }
+    define put(int value) -> void { this.v = value; }
+    define get() -> int { return this.v; }
+    define empty() -> bool { return this.v == 0; }
+}
+
+interface IStrBox : IBox<string> {
+    define shout() -> string;
+}
+
+class StrBox : IStrBox {
+public:
+    string s;
+    StrBox(string init) { this.s = init; }
+    define put(string value) -> void { this.s = value; }
+    define get() -> string { return this.s; }
+    define empty() -> bool { return this.s == ""; }
+    define shout() -> string { return this.s + "!"; }
+}
+
+namespace Zoo {
+    interface IAnimal {
+        define sound() -> string;
+        define to_str() -> string;
+    }
+
+    class Wolf : IAnimal {
+    public:
+        define sound() -> string { return "howl"; }
+        define to_str() -> string { return "Wolf"; }
+    }
+}
+
+use namespace Zoo;
+
+// Method without '->' defaults to void; overloads by argument types.
+interface ICounter {
+    define bump();
+    define value() -> int;
+    define calc(int x) -> int;
+    define calc(string s) -> string;
+    define calc(int a, int b) -> int;
+}
+
+class Counter : ICounter {
+public:
+    int n;
+    Counter() { this.n = 0; }
+    define bump() { this.n = this.n + 1; }
+    define value() -> int { return this.n; }
+    define calc(int x) -> int { return x * 3; }
+    define calc(string s) -> string { return $"[{s}]"; }
+    define calc(int a, int b) -> int { return a * 10 + b; }
+}
+
+define take_id(IFoo f) -> int
+{
+    return f.id();
+}
+
+define take_named(INamed n) -> string
+{
+    return n.name();
+}
+
+define give_cat() -> IFoo
+{
+    return new Cat(4);
+}
+
+define describe_iface(IFoo f) -> string
+{
+    return f.describe("arg");
+}
 
 define main() -> int
 {
-    writeln "=== process test ===";
+    int failed = 0;
 
-    process cur = process.get_current();
-    writeln $"self: id={cur.id} name={cur.name} state={cur.state} priority={process.priority_name(cur.priority)}";
-    delete cur;
+    // 1. Implicit upcasts, virtual calls, is / cast.
+    Dog dog = new Dog(7);
+    IFoo f = dog;
+    if (f.id() != 7) { writeln "FAIL f.id"; failed = failed + 1; }
+    if (take_id(dog) != 7) { writeln "FAIL take_id"; failed = failed + 1; }
+    if (describe_iface(dog) != "arg:Dog(7)") { writeln "FAIL describe_iface"; failed = failed + 1; }
+    if (take_named(dog) != "dog") { writeln "FAIL take_named"; failed = failed + 1; }
+    if (f.to_str() != "Dog(7)") { writeln "FAIL to_str"; failed = failed + 1; }
+    if (!(f is IFoo)) { writeln "FAIL f is IFoo"; failed = failed + 1; }
+    if (!(f is Dog)) { writeln "FAIL f is Dog"; failed = failed + 1; }
+    if (f is Cat) { writeln "FAIL f is Cat"; failed = failed + 1; }
+    if (!(f is INamed)) { writeln "FAIL f is INamed"; failed = failed + 1; }
+    if (dog is IFoo != true) { writeln "FAIL dog is IFoo"; failed = failed + 1; }
 
-    bool win = get_platform() == "windows";
-    string exe  = win ? "cmd.exe" : "/bin/sh";
-    string args = win ? "/C echo hello_fab & echo error_fab 1>&2"
-                      : "-c 'echo hello_fab; echo error_fab >&2'";
+    Dog dback = cast<Dog>(f);
+    if (dback.bark() != "bark-7") { writeln "FAIL cast<Dog>"; failed = failed + 1; }
+    IFoo f2 = cast<IFoo>(dback);
+    if (f2.id() != 7) { writeln "FAIL cast<IFoo>"; failed = failed + 1; }
 
-    process p = new process(exe, args);
-    p.redirect_stdout = true;
-    p.redirect_stderr = true;
-    if (!p.start())
-    {
-        writeln $"start failed: {p.last_error}";
-        delete p;
-        return 1;
-    }
-    writeln $"stdout=[{p.read_all_output()}]";
-    writeln $"stderr=[{p.read_all_error()}]";
-    writeln $"exit={p.wait_for_exit()} has_exited={p.has_exited} cpu_ms={p.cpu_time} mem={p.working_set}";
-    delete p;
+    IFoo nothing = null;
+    if (nothing is IFoo) { writeln "FAIL null is IFoo"; failed = failed + 1; }
+    IFoo null_cast = cast<IFoo>(null);
+    if (null_cast != null) { writeln "FAIL cast<IFoo>(null)"; failed = failed + 1; }
 
-    process byid = process.get_by_id(process.get_current_id());
-    writeln $"by_id={byid.to_str()}";
-    delete byid;
+    // 2. Reassignment of interface references (reference counting).
+    f = new Cat(3);
+    if (f.id() != 103) { writeln "FAIL f reassigned to Cat"; failed = failed + 1; }
+    if (!(f is Cat)) { writeln "FAIL f is Cat after reassignment"; failed = failed + 1; }
+    IFoo g = give_cat();
+    if (g.id() != 104) { writeln "FAIL give_cat"; failed = failed + 1; }
+    f = g;
+    if (f.id() != 104 || g.id() != 104) { writeln "FAIL interface copy assignment"; failed = failed + 1; }
 
-    list<process> all = process.get_all();
-    writeln $"total processes: {all.length()}";
-    process.free_all(all);
+    // 3. Multiple interfaces and shared method signature.
+    Multi m = new Multi();
+    IA ia = m;
+    IB ib = m;
+    if (ia.a() != 1 || ib.b() != 2) { writeln "FAIL Multi IA/IB"; failed = failed + 1; }
+    if (ia.shared() != 12 || ib.shared() != 12) { writeln "FAIL Multi shared"; failed = failed + 1; }
+    if (!(ia is IB)) { writeln "FAIL ia is IB"; failed = failed + 1; }
+    IB ib2 = cast<IB>(ia);
+    if (ib2.b() != 2 || ib2.shared() != 12) { writeln "FAIL cast<IB>(ia)"; failed = failed + 1; }
+    INamed im = cast<INamed>(ib);
+    if (im.name() != "multi") { writeln "FAIL cross-interface cast"; failed = failed + 1; }
 
-    writeln "OK";
-    return 0;
+    Both bb = new Both();
+    IAB iab = bb;
+    IA ia2 = iab;
+    IB ib3 = iab;
+    if (iab.both() != 30 || ia2.a() != 10 || ib3.b() != 20) { writeln "FAIL IAB methods"; failed = failed + 1; }
+    if (ia2.shared() != 30 || ib3.shared() != 30) { writeln "FAIL IAB shared"; failed = failed + 1; }
+    // Cast to unrelated-looking interface via explicit reference.
+    IA only_a = ia2;
+    if (!(only_a is IB)) { writeln "FAIL only_a is IB"; failed = failed + 1; }
+    IB cast_back = cast<IB>(only_a);
+    if (cast_back.b() != 20 || cast_back.shared() != 30) { writeln "FAIL cast back IB via IAB slot"; failed = failed + 1; }
+
+    // 4. Class inheritance + interface inheritance + override.
+    DerivedShape ds = new DerivedShape(3);
+    IFoo dfs = ds;
+    if (dfs.id() != 30) { writeln "FAIL DerivedShape interface slot override"; failed = failed + 1; }
+    if (dfs.to_str() != "Derived(3)") { writeln "FAIL DerivedShape to_str override"; failed = failed + 1; }
+    IExtra ie = ds;
+    if (ie.extra() != 77) { writeln "FAIL DerivedShape IExtra"; failed = failed + 1; }
+    BaseShape bs = ds;
+    if (bs.id() != 30 || bs.extra_info() != 5) { writeln "FAIL DerivedShape base class ref"; failed = failed + 1; }
+    IFoo from_base = new BaseShape(11);
+    if (from_base.id() != 11) { writeln "FAIL BaseShape as IFoo"; failed = failed + 1; }
+
+    // 5. Abstract class + concrete subclass via interface.
+    IRunner r = new FullRunner();
+    if (r.run() != 555 || r.label() != "full") { writeln "FAIL FullRunner"; failed = failed + 1; }
+
+    // 6. Interface fields, replace and named args.
+    Holder h = new Holder(dog);
+    if (h.item_id() != 7) { writeln "FAIL Holder initial"; failed = failed + 1; }
+    IFoo cat_obj = new Cat(5);
+    h.replace(cat_obj);
+    if (h.item_id() != 105) { writeln "FAIL Holder replace method"; failed = failed + 1; }
+    h.item = dog;
+    if (h.item_id() != 7) { writeln "FAIL Holder field assign"; failed = failed + 1; }
+    h.item = cat_obj;
+    h.item = f;
+    if (take_id(h.item) != g.id()) { writeln "FAIL Holder nested call"; failed = failed + 1; }
+
+    // 7. Generic interfaces.
+    IBox<int> ibox = new IntBox();
+    if (!ibox.empty()) { writeln "FAIL IntBox initial empty"; failed = failed + 1; }
+    ibox.put(42);
+    if (ibox.get() != 42 || ibox.empty()) { writeln "FAIL IntBox put/get"; failed = failed + 1; }
+    IStrBox sbox = new StrBox("hi");
+    if (sbox.get() != "hi" || sbox.shout() != "hi!") { writeln "FAIL IStrBox get/shout"; failed = failed + 1; }
+    IBox<string> sbox2 = sbox;
+    sbox2.put("bye");
+    if (sbox.get() != "bye") { writeln "FAIL IBox<string> put"; failed = failed + 1; }
+
+    // 8. Namespaces and interface values.
+    Zoo::IAnimal animal = new Zoo::Wolf();
+    if (animal.sound() != "howl") { writeln "FAIL Zoo::IAnimal sound"; failed = failed + 1; }
+    IAnimal animal2 = new Wolf();
+    if (animal2.to_str() != "Wolf") { writeln "FAIL use namespace IAnimal"; failed = failed + 1; }
+    if (!(animal2 is Zoo::IAnimal)) { writeln "FAIL animal2 is Zoo::IAnimal"; failed = failed + 1; }
+    IAnimal animal3 = cast<Zoo::IAnimal>(animal2);
+    if (animal3.sound() != "howl") { writeln "FAIL cast<Zoo::IAnimal>"; failed = failed + 1; }
+
+    // 8b. Void default return, overloads, reference equality, null is T, downcast to child interface.
+    ICounter cnt = new Counter();
+    cnt.bump();
+    cnt.bump();
+    cnt.bump();
+    if (cnt.value() != 3) { writeln "FAIL ICounter bump()/value()"; failed = failed + 1; }
+    if (cnt.calc(5) != 15 || cnt.calc("ok") != "[ok]" || cnt.calc(2, 7) != 27) { writeln "FAIL ICounter overloads"; failed = failed + 1; }
+    ICounter cnt_alias = cnt;
+    if (!(cnt == cnt_alias) || (cnt != cnt_alias)) { writeln "FAIL interface ref equality"; failed = failed + 1; }
+    if (cnt == null) { writeln "FAIL cnt == null"; failed = failed + 1; }
+    if (null is IFoo) { writeln "FAIL null is IFoo"; failed = failed + 1; }
+    IAB iab_child = bb;
+    IAB iab_down = cast<IAB>(ia2);
+    if (iab_down.both() != 30) { writeln "FAIL cast<IAB>(IA) downcast"; failed = failed + 1; }
+
+    // 9. Containers: list<IFoo>, dict<string, IFoo>, literals, foreach-style loops.
+    IFoo d1 = new Dog(20);
+    IFoo c1 = new Cat(8);
+    list<IFoo> xs;
+    xs.addend(d1);
+    xs.addend(c1);
+    if (xs.length() != 2) { writeln "FAIL list length"; failed = failed + 1; }
+    if (xs[0].id() != 20) { writeln "FAIL xs[0]"; failed = failed + 1; }
+    if (xs.get(1).id() != 108) { writeln "FAIL xs.get(1)"; failed = failed + 1; }
+    IFoo last = xs.last();
+    if (last.id() != 108) { writeln "FAIL xs.last"; failed = failed + 1; }
+    xs[0] = c1;
+    if (xs[0].id() != 108) { writeln "FAIL xs[0] assign"; failed = failed + 1; }
+    xs[0] = d1;
+
+    int sum = 0;
+    for (IFoo x in xs) { sum = sum + x.id(); }
+    if (sum != 128) { writeln "FAIL for-in sum"; failed = failed + 1; }
+
+    IFoo popped = xs.pop();
+    if (popped.id() != 108 || xs.length() != 1) { writeln "FAIL xs.pop"; failed = failed + 1; }
+
+    list<IFoo> lit = [d1, c1];
+    if (lit.length() != 2 || lit[0].id() != 20 || lit[1].id() != 108) { writeln "FAIL list literal"; failed = failed + 1; }
+
+    dict<string, IFoo> mp;
+    mp["first"] = d1;
+    mp["second"] = c1;
+    if (mp["first"].id() != 20) { writeln "FAIL dict index get"; failed = failed + 1; }
+    if (mp.get("second").id() != 108) { writeln "FAIL dict get"; failed = failed + 1; }
+    mp["first"] = c1;
+    if (mp["first"].id() != 108) { writeln "FAIL dict index reassign"; failed = failed + 1; }
+    dict<string, IFoo> mp2 = {"a": d1, "b": c1};
+    if (mp2["b"].id() != 108) { writeln "FAIL dict literal"; failed = failed + 1; }
+
+    // 10. Printing via to_str on interface.
+    IFoo printable = d1;
+    writeln $"interface value: {printable}";
+    writeln $"typed object: {dog}";
+    if (failed == 0)
+        writeln "ALL INTERFACE TESTS PASSED";
+    else
+        writeln $"INTERFACE TESTS FAILED: {failed}";
+    return failed;
 }

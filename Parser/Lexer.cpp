@@ -216,6 +216,7 @@ void Lexer::tokenize_word()
         {"default",    token_type::DEFAULT},
         {"is",         token_type::IS},
         {"override",   token_type::OVERRIDE},
+        {"interface",  token_type::INTERFACE},
     };
 
     auto it = keywords.find(buffer);

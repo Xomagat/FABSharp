@@ -3,7 +3,9 @@
 //
 
 #pragma once
+#include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -98,7 +100,7 @@ inline bool is_container(const std::string& t)
 
 inline bool is_class(const std::string& t) { return class_names.contains(strip_type_const(t)); }
 
-inline bool is_rc_type(const std::string& t) { return is_class(t) && !is_struct(t); }
+inline bool is_rc_type(const std::string& t) { return (is_class(t) || is_interface(t)) && !is_struct(t); }
 
 inline void emit_rc_call(CodegenContext& ctx, const char* fn, llvm::Value* v)
 {
@@ -143,7 +145,7 @@ inline std::string list_sym(const std::string& elem)
 }
 inline std::string dict_sym(const std::string& v)
 {
-    if (is_class(v) || is_container(v) || is_lib_type(v)) return "ptr";
+    if (is_class(v) || is_interface(v) || is_container(v) || is_lib_type(v)) return "ptr";
     return v;
 }
 
@@ -154,7 +156,7 @@ inline void check_elem(const std::string& what, const std::string& t, bool key)
     static const std::unordered_set<std::string> set_elems = {"int","long","short","char","string"};
 
     if ((what == "list element" || what == "dict value")
-    && (is_class(t) || is_container(t) || is_lib_type(t))) return;
+    && (is_class(t) || is_interface(t) || is_container(t) || is_lib_type(t))) return;
 
     if (what == "set element")
     {
@@ -257,14 +259,45 @@ inline bool emit_container_print(CodegenContext& ctx, llvm::Value* val, const st
     return true;
 }
 
-inline bool class_is_a(CodegenContext& ctx, std::string from, const std::string& to)
+inline bool class_is_a(CodegenContext& ctx, std::string from, const std::string& to_)
 {
+    std::string to = strip_type_const(to_);
+    from = strip_type_const(from);
+    if (to.empty()) return false;
+
+    if (is_interface(to))
+    {
+        if (is_interface(from)) return interface_is_a(from, to);
+        std::unordered_set<std::string> seen;
+        while (!from.empty() && seen.insert(from).second)
+        {
+            auto it = ctx.classes.find(from);
+            if (it != ctx.classes.end())
+            {
+                for (const auto& iface : it->second.interfaces)
+                    if (interface_is_a(iface, to)) return true;
+                from = it->second.parent;
+            }
+            else
+            {
+                auto ci = class_interfaces.find(from);
+                if (ci != class_interfaces.end())
+                    for (const auto& iface : ci->second)
+                        if (interface_is_a(iface, to)) return true;
+                from = class_parent.count(from) ? class_parent.at(from) : "";
+            }
+        }
+        return false;
+    }
+
+    if (is_interface(from)) return false;
     while (!from.empty())
     {
         if (from == to) return true;
         auto it = ctx.classes.find(from);
-        if (it == ctx.classes.end()) break;
-        from = it->second.parent;
+        if (it != ctx.classes.end()) { from = it->second.parent; continue; }
+        if (class_parent.count(from)) { from = class_parent.at(from); continue; }
+        break;
     }
     return false;
 }
@@ -343,21 +376,37 @@ inline llvm::Value* emit_virtual_call(CodegenContext& ctx, llvm::Value* self, co
     llvm::Value* vptr = b.CreateLoad(b.getPtrTy(), self);
     llvm::Value* fp   = b.CreateLoad(b.getPtrTy(),
                             b.CreateConstGEP1_32(b.getPtrTy(), vptr, mi.slot));
-    llvm::Value* r = b.CreateCall(mi.fn->getFunctionType(), fp, cargs);
+    llvm::FunctionType* ft = mi.fty ? mi.fty : mi.fn->getFunctionType();
+    llvm::Value* r = b.CreateCall(ft, fp, cargs);
     if (mi.ret != "void") ctx.value_types[r] = mi.ret;
-    if (is_rc_type(ctx.func_ret[name])) ctx.owned_values.insert(r);
+    if (is_rc_type(mi.ret)) ctx.owned_values.insert(r);
     return r;
 }
 
 inline llvm::Value* try_object_to_str(CodegenContext& ctx, llvm::Value* obj, const std::string& t)
 {
-    if (!is_class(t) || is_struct(t)) return nullptr;
+    if ((!is_class(t) && !is_interface(t)) || is_struct(t)) return nullptr;
 
-    auto& ci = get_class(ctx, t);
-    auto it = ci.methods.find(mangle_name("to_str", {}));
-    if (it == ci.methods.end()) return nullptr;
+    std::string tkey = mangle_name("to_str", {});
+    std::optional<MethodInfo> found;
+    if (is_interface(t))
+    {
+        auto iit = ctx.interfaces.find(strip_type_const(t));
+        if (iit != ctx.interfaces.end())
+        {
+            auto it = iit->second.methods.find(tkey);
+            if (it != iit->second.methods.end()) found = it->second;
+        }
+    }
+    else
+    {
+        auto& ci = get_class(ctx, t);
+        auto it = ci.methods.find(tkey);
+        if (it != ci.methods.end()) found = it->second;
+    }
+    if (!found) return nullptr;
 
-    const MethodInfo& mi = it->second;
+    const MethodInfo& mi = *found;
     if (mi.ret != "string")
         throw std::runtime_error("'" + t + ".to_str()' must return string, not '" + mi.ret + "'");
     if (!mi.is_public)
@@ -421,7 +470,7 @@ inline void emit_free_container(CodegenContext& ctx, llvm::Value* v, const std::
     auto& b = ctx.builder;
     std::string sym;
     if (t.starts_with("list<"))
-        sym = "fab_list_free_" + dict_sym(list_elem(t));
+        sym = "fab_list_free_" + list_sym(list_elem(t));
     else if (t.starts_with("set<"))
         sym = "fab_set_free_" + list_sym(set_elem(t));
     else
@@ -467,7 +516,7 @@ inline llvm::Type* type_to_llvm(std::string type, llvm::IRBuilder<>& builder)
         if (!st) throw std::runtime_error("Struct '" + type + "' is used before its definition");
         return st;
     }
-    if (is_class(type))     return builder.getPtrTy();
+    if (is_class(type) || is_interface(type)) return builder.getPtrTy();
     if (is_lib_type(type))  return builder.getPtrTy();
 
     throw std::runtime_error("Unknown type for codegen: " + type);
@@ -593,6 +642,127 @@ inline std::string type_of(CodegenContext& ctx, llvm::Value* v)
     return llvm_to_type(v->getType());
 }
 
+// Runtime type check for reference values (classes, interfaces and native wrappers).
+// Reads type_id from vtable[1]; never dereferences a null reference. When null_ok is
+// true, null satisfies the check (used by cast<T>, where null is a valid result).
+inline llvm::Value* emit_ref_is_instance(CodegenContext& ctx, llvm::Value* obj,
+                                         std::string target, bool null_ok)
+{
+    auto& b = ctx.builder;
+    target = strip_type_const(target);
+    if (llvm::isa<llvm::ConstantPointerNull>(obj)) return b.getInt1(null_ok);
+
+    llvm::Function* fn = b.GetInsertBlock()->getParent();
+    auto* nonnullBB = llvm::BasicBlock::Create(ctx.context, "is.nonnull", fn);
+    auto* nullBB    = llvm::BasicBlock::Create(ctx.context, "is.null", fn);
+    auto* endBB     = llvm::BasicBlock::Create(ctx.context, "is.end", fn);
+
+    b.CreateCondBr(b.CreateIsNull(obj), nullBB, nonnullBB);
+
+    b.SetInsertPoint(nonnullBB);
+    std::vector<uint64_t> ids;
+    if (is_interface(target) || (is_class(target) && !is_struct(target)))
+    {
+        for (auto& [cname, ci] : ctx.classes)
+            if (!ci.is_struct && ci.type_id && class_is_a(ctx, cname, target))
+                ids.push_back(ci.type_id);
+        for (auto& [k, nw] : ctx.native_wraps)
+            for (const auto& nw_if : nw.ifaces)
+                if (interface_is_a(nw_if, target)) { ids.push_back(nw.type_id); break; }
+    }
+    else if (is_lib_type(target))
+    {
+        for (auto& [k, nw] : ctx.native_wraps)
+            if (lib_is_a(nw.lib_type, target)) ids.push_back(nw.type_id);
+    }
+
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+
+    llvm::Value* cond = nullptr;
+    if (!ids.empty())
+    {
+        llvm::Value* vptr = b.CreateLoad(b.getPtrTy(), obj);
+        llvm::Value* tidp = b.CreateLoad(b.getPtrTy(), b.CreateConstGEP1_32(b.getPtrTy(), vptr, 1));
+        for (uint64_t id : ids)
+        {
+            auto* tid = llvm::ConstantExpr::getIntToPtr(llvm::ConstantInt::get(b.getInt64Ty(), id), b.getPtrTy());
+            llvm::Value* c = b.CreateICmpEQ(tidp, tid);
+            cond = cond ? b.CreateOr(cond, c) : c;
+        }
+    }
+    if (!cond) cond = b.getInt1(false);
+    llvm::BasicBlock* nonnullEnd = b.GetInsertBlock();
+    b.CreateBr(endBB);
+
+    b.SetInsertPoint(nullBB);
+    b.CreateBr(endBB);
+
+    b.SetInsertPoint(endBB);
+    auto* phi = b.CreatePHI(b.getInt1Ty(), 2, "is.res");
+    phi->addIncoming(b.getInt1(null_ok), nullBB);
+    phi->addIncoming(cond, nonnullEnd);
+    return phi;
+}
+
+// If a native library handle value is assigned/passed to an interface it implements
+// (per 'implements' manifest entries), box it into a small FAB RC wrapper object whose
+// vtable contains the interface method thunks and whose destructor frees the handle.
+inline llvm::Value* wrap_native_if_needed(CodegenContext& ctx, llvm::Value* v,
+                                          const std::string& target,
+                                          const Expression* orig = nullptr)
+{
+    if (!is_interface(target) || !v || llvm::isa<llvm::ConstantPointerNull>(v)) return v;
+    std::string st = strip_type_const(type_of(ctx, v));
+    if (!is_lib_type(st)) return v;
+
+    std::string nw_key;
+    std::string tg = strip_type_const(target);
+    for (std::string p = st; !p.empty(); )
+    {
+        auto wit = ctx.native_wraps.find(p);
+        if (wit != ctx.native_wraps.end())
+        {
+            for (const auto& nw_if : wit->second.ifaces)
+                if (interface_is_a(nw_if, tg)) { nw_key = p; break; }
+            if (!nw_key.empty()) break;
+        }
+        auto it = lib_types.find(p);
+        if (it == lib_types.end()) break;
+        p = it->second.parent;
+    }
+    if (nw_key.empty()) return v;
+
+    auto& nw = ctx.native_wraps.at(nw_key);
+    auto& b = ctx.builder;
+    auto* nullp = llvm::ConstantPointerNull::get(b.getPtrTy());
+    auto* size = b.CreatePtrToInt(b.CreateGEP(nw.st, nullp, {b.getInt32(1)}), b.getInt64Ty());
+    auto allocFn = ctx.module.getOrInsertFunction("fab_obj_alloc",
+        llvm::FunctionType::get(b.getPtrTy(), {b.getInt64Ty()}, false));
+    llvm::Value* w = b.CreateCall(allocFn, {size});
+    b.CreateStore(nw.vtable, b.CreateStructGEP(nw.st, w, 0));
+    b.CreateStore(b.getInt64(1), b.CreateStructGEP(nw.st, w, 1));
+    b.CreateStore(v, b.CreateStructGEP(nw.st, w, 2));
+
+    // Transfer ownership of the native handle from the source to the wrapper.
+    claim_fresh(ctx, v);
+    ctx.owned_values.erase(v);
+    if (orig)
+    {
+        std::string n = orig->var_name();
+        if (!n.empty())
+        {
+            auto vo = ctx.var_owned.find(n);
+            if (vo != ctx.var_owned.end())
+                b.CreateStore(b.getFalse(), vo->second)->setVolatile(ctx.volatile_locals || !ctx.try_collectors.empty());
+        }
+    }
+
+    ctx.value_types[w] = strip_type_const(target);
+    ctx.owned_values.insert(w);
+    return w;
+}
+
 inline llvm::Value* emit_enum_to_str(CodegenContext& ctx, llvm::Value* v, const std::string& en)
 {
     auto& b = ctx.builder;
@@ -616,12 +786,26 @@ inline void check_enum_assign(CodegenContext& ctx, llvm::Value* v, const std::st
 
 inline void check_class_assign(CodegenContext& ctx, llvm::Value* v, const std::string& target)
 {
-    if (!is_class(target)) return;
-    std::string src = type_of(ctx, v);
-    if (!is_class(src) || class_distance(src, target) >= 0) return;
+    std::string tg = strip_type_const(target);
+    if (!is_class(tg) && !is_interface(tg)) return;
+    if (llvm::isa<llvm::ConstantPointerNull>(v)) return;
+    std::string src = strip_type_const(type_of(ctx, v));
+
+    if (is_interface(tg))
+    {
+        if (is_interface(src) && interface_is_a(src, tg)) return;
+        if (is_class(src) && !is_struct(src) && class_is_a(ctx, src, tg)) return;
+
+        std::string msg = "Cannot convert '" + src + "' to '" + target + "'";
+        if (is_interface(src) && interface_is_a(tg, src))
+            msg += " (implicit downcast is not allowed, use cast<" + target + ">(...))";
+        throw std::runtime_error(msg);
+    }
+
+    if (is_class(src) && !is_struct(src) && class_distance(src, tg) >= 0) return;
 
     std::string msg = "Cannot convert '" + src + "' to '" + target + "'";
-    if (class_distance(target, src) > 0)
+    if (class_distance(tg, src) > 0)
         msg += ": '" + target + "' is derived from '" + src + "' (implicit downcast is not allowed)";
     throw std::runtime_error(msg);
 }
@@ -697,7 +881,7 @@ inline bool is_raii_type(const std::string& t)
     // Raw pointers (new T / &x) are tracked with an ownership flag so owned
     // heap pointers are freed automatically and invalid frees are diagnosed.
     if (is_raw_ptr_type(t)) return true;
-    return is_class(t) || is_container(t) || (is_lib_type(t) && !lib_free_symbol(t).empty());
+    return is_class(t) || is_interface(t) || is_container(t) || (is_lib_type(t) && !lib_free_symbol(t).empty());
 }
 
 inline void emit_ptr_delete_checked(CodegenContext& ctx, llvm::Value* v, const std::string& msg)
@@ -717,7 +901,7 @@ inline void emit_destroy_value(CodegenContext& ctx, llvm::Value* v, const std::s
         emit_free_container(ctx, v, type);
     else if (is_lib_type(type))
         emit_free_lib(ctx, v, type);
-    else if (is_class(type) && !is_struct(type))
+    else if ((is_class(type) || is_interface(type)) && !is_struct(type))
         emit_release(ctx, v);
     else if (is_pointer(type))
         emit_ptr_delete_checked(ctx, v, "Invalid delete: pointer is not an owned heap pointer (or was already deleted)");
@@ -918,7 +1102,7 @@ private:
         auto& b = ctx.builder;
         if (is_struct(t) && (!expression || expression->is_null_literal()))
             return emit_struct_default(ctx, t);
-        if (!expression && is_class(t))
+        if (!expression && is_class(t) && !is_interface(t))
         {
             llvm::Value* obj = emit_object_alloc(ctx, t);
             emit_default_ctor(ctx, t, obj);
@@ -927,7 +1111,10 @@ private:
         if (!expression) return llvm::Constant::getNullValue(lt);
         if (expression->is_null_literal())
             return is_container(t) ? emit_container_new(ctx, t) : llvm::Constant::getNullValue(lt);
-        return coerceToType(expression->codegen_expected(ctx, t), lt, b);
+        llvm::Value* v = expression->codegen_expected(ctx, t);
+        v = wrap_native_if_needed(ctx, v, t, expression.get());
+        check_class_assign(ctx, v, t);
+        return coerceToType(v, lt, b);
     }
 
     void codegen_global(CodegenContext& ctx) const
@@ -1043,6 +1230,7 @@ public:
                         ? (is_container(ft) ? emit_container_new(context, ft)
                                             : llvm::Constant::getNullValue(lt))
                         : expression->codegen_expected(context, ft);
+                    val = wrap_native_if_needed(context, val, ft, expression.get());
                     if (!expression->is_null_literal()) check_class_assign(context, val, ft);
                     if (is_rc_type(ft))
                     {
@@ -1059,7 +1247,13 @@ public:
                     llvm::Value* val = expression->is_null_literal()
                         ? llvm::Constant::getNullValue(g->gv->getValueType())
                         : expression->codegen_expected(context, g->type);
+                    val = wrap_native_if_needed(context, val, g->type, expression.get());
                     if (!expression->is_null_literal()) check_class_assign(context, val, g->type);
+                    if (is_rc_type(g->type))
+                    {
+                        emit_store_ref(context, g->gv, coerceToType(val, g->gv->getValueType(), context.builder));
+                        return;
+                    }
                     raii_release_expr(context, *expression);
                     context.builder.CreateStore(coerceToType(val, g->gv->getValueType(), context.builder), g->gv);
                     return;
@@ -1088,6 +1282,7 @@ public:
                 llvm::Value* val = expression->is_null_literal()
                     ? llvm::Constant::getNullValue(type_to_llvm(referent(vt), context.builder))
                     : expression->codegen_expected(context, referent(vt));
+                val = wrap_native_if_needed(context, val, referent(vt), expression.get());
                 if (!expression->is_null_literal())
                 {
                     check_enum_assign(context, val, referent(vt));
@@ -1107,6 +1302,7 @@ public:
                 ? (is_container(vt) ? emit_container_new(context, vt)
                                     : llvm::Constant::getNullValue(it->second->getAllocatedType()))
                 : expression->codegen_expected(context, vt);
+            val = wrap_native_if_needed(context, val, vt, expression.get());
             if (!expression->is_null_literal())
             {
                 check_enum_assign(context, val, vt);
@@ -1220,7 +1416,7 @@ public:
 
         if (!expression && is_struct(type))
             b.CreateStore(emit_struct_default(context, type), alloc)->setVolatile(context.volatile_locals);
-        else if (!expression && is_class(type))
+        else if (!expression && is_class(type) && !is_interface(type))
         {
             llvm::Value* obj = emit_object_alloc(context, type);
             emit_default_ctor(context, type, obj);
@@ -1237,6 +1433,7 @@ public:
             else
             {
                 val = expression->codegen_expected(context, type);
+                val = wrap_native_if_needed(context, val, type, expression.get());
                 check_enum_assign(context, val, type);
                 check_class_assign(context, val, type);
                 check_ptr_const_assign(context, val, type);

@@ -51,7 +51,8 @@ struct MethodInfo { llvm::Function* fn; std::string ret; std::vector<std::string
     std::vector<std::string> names;
     std::vector<std::shared_ptr<Expression>> defaults;
     std::string owner;
-    bool is_protected = false; };
+    bool is_protected = false;
+    llvm::FunctionType* fty = nullptr; };
 
 struct FuncSig
 {
@@ -68,8 +69,10 @@ struct ClassInfo
     std::unordered_map<std::string, MethodInfo> statics;
     std::vector<CtorInfo> ctors;
     llvm::Function* dtor = nullptr;
-    std::vector<llvm::Function*> vslots;
+    std::vector<llvm::Constant*> vslots;
     std::vector<std::string> pure_keys; // parallel to vslots; non-empty = unimplemented abstract method
+    std::vector<std::string> interfaces;
+    uint64_t type_id = 0;
     llvm::GlobalVariable* vtable = nullptr;
 
     llvm::Function* init = nullptr;
@@ -85,6 +88,24 @@ struct ClassInfo
             if (fields[i].name == n) return (int)i;
         return -1;
     }
+};
+
+struct InterfaceInfo
+{
+    std::unordered_map<std::string, MethodInfo> methods; // flat, includes inherited methods with their slots
+    std::vector<std::string> own_keys;                   // keys declared directly by this interface
+    std::vector<std::string> bases;
+    int base_slot = 0;
+};
+
+struct NativeWrapInfo
+{
+    llvm::StructType* st = nullptr;
+    llvm::GlobalVariable* vtable = nullptr;
+    llvm::Function* dtor = nullptr;
+    uint64_t type_id = 0;
+    std::string lib_type;
+    std::vector<std::string> ifaces;
 };
 
 class Expression;
@@ -116,6 +137,10 @@ struct CodegenContext
     bool volatile_locals = false;
 
     std::unordered_map<std::string, ClassInfo> classes;
+    std::unordered_map<std::string, InterfaceInfo> interfaces;
+    std::unordered_map<std::string, NativeWrapInfo> native_wraps;
+    uint64_t next_iface_slot = 1024;
+    uint64_t next_type_id = 0;
     std::unordered_map<std::string, std::string> func_ret;
     std::string current_class;
     std::string current_ret;

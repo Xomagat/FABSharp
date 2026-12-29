@@ -35,6 +35,9 @@ inline void emit_print(CodegenContext& ctx, llvm::Value* val, bool newline)
     };
 
     if (auto* s = try_object_to_str(ctx, val, t)) { rt("str", s); return; }
+    if (is_interface(t))
+        throw std::runtime_error("Cannot print an object of interface '" + t
+            + "': add 'define to_str() -> string' to the interface");
     if (is_class(t) || is_lib_type(t))
         throw std::runtime_error("Cannot print an object of class '" + t + "': "
             "add 'define to_str() -> string' to the class");

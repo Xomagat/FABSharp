@@ -55,6 +55,12 @@ std::vector<std::unique_ptr<Statement>> Parser::parse()
             class_names.insert(tokens[k + 1].get_text());
             if (t == token_type::STRUCT) struct_names.insert(tokens[k + 1].get_text());
         }
+        else if (t == token_type::INTERFACE
+            && k + 1 < size && tokens[k + 1].get_type() == token_type::WORDS
+            && (k + 2 >= size || tokens[k + 2].get_type() != token_type::LT))
+        {
+            interface_names.insert(tokens[k + 1].get_text());
+        }
     }
 
     std::vector<std::unique_ptr<Statement>> result;
@@ -101,6 +107,12 @@ std::vector<std::unique_ptr<Statement>> Parser::parse()
             std::string q;
             for (auto& n : names) q += n + "::";
             if (kt == token_type::ENUM) { enum_names.insert(q + tokens[k + 1].get_text()); continue; }
+            if (kt == token_type::INTERFACE)
+            {
+                if (k + 2 >= size || tokens[k + 2].get_type() != token_type::LT)
+                    interface_names.insert(q + tokens[k + 1].get_text());
+                continue;
+            }
             if (k + 2 >= size || tokens[k + 2].get_type() != token_type::LT)
             {
                 class_names.insert(q + tokens[k + 1].get_text());
@@ -327,6 +339,11 @@ std::unique_ptr<Statement> Parser::statement_impl()
             consume(token_type::STRUCT);
             return class_definition(true, stmt_begin);
         }
+        case token_type::INTERFACE: {
+            size_t stmt_begin = (size_t)pos;
+            consume(token_type::INTERFACE);
+            return interface_definition(stmt_begin);
+        }
         case token_type::DELETE_KW: {
             consume(token_type::DELETE_KW);
             std::vector<std::string> dects;
@@ -526,10 +543,35 @@ std::string Parser::parse_type()
                 consume_type_suffixes(named);
                 return named;
             }
+
+            std::string itpl = resolve_iface_template(text);
+            if (!itpl.empty())
+            {
+                pos += len;
+                consume(token_type::LT);
+                std::vector<std::string> targs;
+                while (true)
+                {
+                    targs.push_back(parse_type());
+                    if (!match(token_type::COMMA)) break;
+                }
+                consume(token_type::GT);
+
+                bool dependent = false;
+                for (const auto& a : targs)
+                    for (const auto& p : active_tparams)
+                        if (a.find(p) != std::string::npos) dependent = true;
+                if (dependent)
+                    throw FabError("Dependent interface type '" + text + "' is not supported", call_loc);
+                std::string named = instantiate_template(itpl, targs, call_loc);
+                consume_type_suffixes(named);
+                return named;
+            }
         }
 
         std::string named;
         if (std::string cls = resolve_class(text); !cls.empty()) named = cls;
+        else if (std::string in = resolve_interface(text); !in.empty()) named = in;
         else if (std::string en = resolve_enum(text); !en.empty()) named = en;
         else if (std::string lt = resolve_lib_type(text); !lt.empty()) named = lt;
         else if (is_lib_type(text)) named = text;
@@ -822,6 +864,10 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_
 
     std::string full = qualify(name);
     std::string parent;
+    std::vector<std::string> ifaces;
+
+    if (interface_names.contains(full))
+        throw FabError("'" + full + "' is already declared as an interface", here());
 
     // Register before parsing the body so self-referential types (Box<T>*,
     // define clone() -> Box<T>, static define make(T) -> Box<T>) resolve.
@@ -835,18 +881,25 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_
     {
         if (is_struct) throw std::runtime_error("Structs cannot inherit!");
 
-        int len = chain_len(0);
-        if (!len) throw std::runtime_error("Parent class name expected!");
-
-        std::string text = chain_text(0, len);
-        parent = resolve_class(text);
-        pos += len;
-        if (get(0).get_type() == token_type::LT)
+        bool first_item = true;
+        while (true)
         {
-            std::string tpl = resolve_class_template(text);
-            if (!tpl.empty())
+            int len = chain_len(0);
+            if (!len) throw FabError("Base class or interface name expected after ':'!", here());
+
+            std::string text = chain_text(0, len);
+            SrcLoc p_loc = here();
+            std::string cls, iface;
+            pos += len;
+
+            if (get(0).get_type() == token_type::LT)
             {
-                SrcLoc p_loc = here();
+                std::string itpl = resolve_iface_template(text);
+                std::string ctpl = resolve_class_template(text);
+                if (itpl.empty() && ctpl.empty())
+                    throw FabError("Unknown generic base type '" + text + "'", p_loc);
+
+                std::string tpl = !itpl.empty() ? itpl : ctpl;
                 consume(token_type::LT);
                 std::vector<std::string> targs;
                 while (true)
@@ -859,11 +912,47 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_
                 for (const auto& a : targs)
                     for (const auto& p : active_tparams)
                         if (a.find(p) != std::string::npos) dependent = true;
-                parent = dependent ? tpl : instantiate_template(tpl, targs, p_loc);
+
+                if (!itpl.empty())
+                {
+                    if (dependent)
+                        throw FabError("Dependent generic interface base '" + text
+                                       + "' is not supported in a class base list", p_loc);
+                    iface = instantiate_template(itpl, targs, p_loc);
+                }
+                else
+                {
+                    cls = dependent ? ctpl : instantiate_template(ctpl, targs, p_loc);
+                }
             }
+            else
+            {
+                iface = resolve_interface(text);
+                if (iface.empty()) cls = resolve_class(text);
+            }
+
+            if (!iface.empty())
+            {
+                for (const auto& ex : ifaces)
+                    if (ex == iface)
+                        throw FabError("Duplicate interface '" + text + "' in base list of '" + name + "'", p_loc);
+                ifaces.push_back(iface);
+            }
+            else if (!cls.empty())
+            {
+                if (!first_item || !parent.empty())
+                    throw FabError("Only one base class is allowed and it must come first after ':' (got '"
+                                   + text + "')", p_loc);
+                parent = cls;
+            }
+            else
+            {
+                throw FabError("Unknown base class or interface '" + text + "'!", p_loc);
+            }
+
+            first_item = false;
+            if (!match(token_type::COMMA)) break;
         }
-        if (parent.empty())
-            throw std::runtime_error("Unknown parent class '" + text + "'!");
     }
 
     if (!parent.empty())
@@ -872,9 +961,12 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_
             throw std::runtime_error("Inheritance cycle: '" + full + "' and '" + parent + "'");
         class_parent[full] = parent;
     }
+    if (!ifaces.empty())
+        class_interfaces[full] = ifaces;
 
     consume(token_type::LBRACKET);
     auto cls = std::make_unique<ClassDefineStatement>(full, parent, is_struct, is_abstract);
+    cls->set_interfaces(ifaces);
     bool is_public = is_struct;
     bool is_prot   = false;
     bool has_dtor  = false;
@@ -1018,6 +1110,136 @@ std::unique_ptr<Statement> Parser::class_definition(bool is_struct, size_t stmt_
             init = expression();
         consume(token_type::SEMI);
         cls->add_field({fname, type, is_public, "", init, is_prot});
+    }
+
+    if (!tparams.empty())
+    {
+        template_defs[full].tokens.assign(tokens.begin() + stmt_begin, tokens.begin() + pos);
+        template_defs[full].loc = here();
+        return nullptr; // instantiated on demand
+    }
+    return cls;
+}
+
+std::unique_ptr<Statement> Parser::interface_definition(size_t stmt_begin)
+{
+    std::string name = consume(token_type::WORDS).get_text();
+    std::vector<std::string> tparams;
+    if (match(token_type::LT))
+    {
+        do
+        {
+            tparams.push_back(consume(token_type::WORDS).get_text());
+        } while (match(token_type::COMMA));
+        consume(token_type::GT);
+    }
+
+    struct TParamGuard {
+        std::unordered_set<std::string>& set;
+        std::vector<std::string> added;
+        ~TParamGuard() { for (const auto& p : added) set.erase(p); }
+    } guard{active_tparams, {}};
+    for (const auto& p : tparams)
+    {
+        if (active_tparams.contains(p))
+            throw FabError("Duplicate template parameter '" + p + "'", here());
+        active_tparams.insert(p);
+        guard.added.push_back(p);
+    }
+
+    std::string full = qualify(name);
+    if (class_names.contains(full))
+        throw FabError("'" + full + "' is already declared as a class or struct", here());
+
+    if (!tparams.empty())
+        template_defs[full] = TemplateDef{tparams, {}, cur_ns(), here(), false, false, true};
+    else
+        interface_names.insert(full);
+
+    std::vector<std::string> bases;
+    if (match(token_type::COLON))
+    {
+        while (true)
+        {
+            int len = chain_len(0);
+            if (!len) throw FabError("Interface name expected after ':' in interface '" + name + "'", here());
+            std::string text = chain_text(0, len);
+            SrcLoc b_loc = here();
+            pos += len;
+
+            std::string b;
+            if (get(0).get_type() == token_type::LT)
+            {
+                std::string itpl = resolve_iface_template(text);
+                consume(token_type::LT);
+                std::vector<std::string> targs;
+                while (true)
+                {
+                    targs.push_back(parse_type());
+                    if (!match(token_type::COMMA)) break;
+                }
+                consume(token_type::GT);
+                if (itpl.empty())
+                    throw FabError("Interface '" + full + "' can only inherit interfaces, got '" + text + "'", b_loc);
+                bool dependent = false;
+                for (const auto& a : targs)
+                    for (const auto& p : active_tparams)
+                        if (a.find(p) != std::string::npos) dependent = true;
+                if (dependent)
+                    throw FabError("Dependent interface base '" + text + "' is not supported", b_loc);
+                b = instantiate_template(itpl, targs, b_loc);
+            }
+            else
+            {
+                b = resolve_interface(text);
+                if (b.empty())
+                {
+                    if (!resolve_class(text).empty() || !resolve_class_template(text).empty())
+                        throw FabError("Interface '" + full + "' can only inherit interfaces, got class '"
+                                       + text + "'", b_loc);
+                    throw FabError("Unknown base interface '" + text + "'", b_loc);
+                }
+            }
+            bases.push_back(b);
+            if (!match(token_type::COMMA)) break;
+        }
+    }
+
+    if (tparams.empty())
+    {
+        interface_bases[full] = bases;
+        for (const auto& b : bases)
+            if (interface_is_a(b, full))
+                throw FabError("Cyclic interface inheritance involving '" + full + "'", here());
+    }
+
+    consume(token_type::LBRACKET);
+    auto cls = std::make_unique<ClassDefineStatement>(full, "", false, true);
+    cls->set_interface(true);
+    cls->set_interfaces(bases);
+
+    while (!match(token_type::RBRACKET))
+    {
+        if (get(0).get_type() == token_type::eof) fail("Missing '}' in interface '" + name + "'");
+        if (get(0).get_type() != token_type::DEFINE)
+            throw FabError("Interface '" + name + "' can only contain method signatures ('define ...;')", here());
+
+        consume(token_type::DEFINE);
+        if (get(1).get_type() == token_type::LT)
+            throw FabError("Interface methods cannot be generic ('" + name + "')", here());
+
+        auto fn = define_function(false, 0, true);
+        std::string mname = fn->get_name();
+        if (fn->get_body())
+            throw FabError("Interface method '" + mname + "' cannot have a body", here());
+        for (auto& d : fn->get_defaults())
+            if (d) throw FabError("Interface method '" + mname + "' cannot have default argument values", here());
+
+        MethodDecl d{fn->get_type(), mname, fn->get_arg_types(), fn->get_arg_names(), nullptr, true};
+        d.is_abstract = true;
+        cls->add_method(std::move(d));
+        if (tparams.empty())
+            interface_method_sigs[full].push_back({mname, fn->get_type(), fn->get_arg_types()});
     }
 
     if (!tparams.empty())
@@ -1955,6 +2177,8 @@ std::unique_ptr<Expression> Parser::primary_impl()
         int len = chain_len(0);
         if (!len) throw std::runtime_error("Class name expected after 'new'!");
         std::string text = chain_text(0, len);
+        if (!resolve_interface(text).empty() || !resolve_iface_template(text).empty())
+            throw FabError("Cannot instantiate interface '" + text + "'", here());
         if (get(len).get_type() == token_type::LT)
         {
             std::string tpl = resolve_class_template(text);
@@ -2191,6 +2415,20 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
             continue;
         }
 
+        if (head == "implements")
+        {
+            std::string lt, iface;
+            iss >> lt >> iface;
+            if (lt.empty() || iface.empty())
+                throw std::runtime_error("Manifest: bad implements line (expected: implements <lib_type> <interface>)");
+            std::string qlt = qualify_manifest_name(lt);
+            if (!lib_types.contains(qlt)) qlt = lt;
+            if (!lib_types.contains(qlt))
+                throw std::runtime_error("Manifest: implements for unknown lib type '" + lt + "'");
+            native_iface_links.push_back({qlt, iface});
+            continue;
+        }
+
         if (head == "getter")
         {
             std::string name, symbol, type;
@@ -2285,7 +2523,7 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
                 else throw std::runtime_error("Manifest: unexpected '" + tok + "' in class " + t.name);
             }
 
-            if (lib_types.contains(t.name) || class_names.contains(t.name))
+            if (lib_types.contains(t.name) || class_names.contains(t.name) || interface_names.contains(t.name))
                 throw std::runtime_error("Manifest: type " + t.name + " already exists");
             if (!t.parent.empty() && !lib_types.contains(t.parent))
             {
@@ -2564,6 +2802,14 @@ std::string Parser::resolve_class_template(const std::string& n) const
     return resolve(names, n);
 }
 
+std::string Parser::resolve_iface_template(const std::string& n) const
+{
+    std::unordered_set<std::string> names;
+    for (const auto& [k, v] : template_defs)
+        if (v.is_interface) names.insert(k);
+    return resolve(names, n);
+}
+
 static std::string sanitize_symbol(const std::string& t)
 {
     std::string out;
@@ -2604,6 +2850,10 @@ std::string Parser::instantiate_template(const std::string& full_name,
     {
         class_names.insert(inst_name);
         if (d.is_struct) struct_names.insert(inst_name);
+    }
+    else if (d.is_interface)
+    {
+        interface_names.insert(inst_name);
     }
 
     std::string bare = full_name.substr(full_name.rfind("::") == std::string::npos
@@ -2713,7 +2963,8 @@ bool Parser::at_decl()
     std::string t = chain_text(0, len);
     int at = len;
     bool cls_tpl = !resolve_class_template(t).empty();
-    if (cls_tpl && get(at).get_type() == token_type::LT)
+    bool ic_tpl = !resolve_iface_template(t).empty();
+    if ((cls_tpl || ic_tpl) && get(at).get_type() == token_type::LT)
     {
         ++at;
         int depth = 1;
@@ -2726,7 +2977,8 @@ bool Parser::at_decl()
     }
     while (get(at).get_type() == token_type::MULT || get(at).get_type() == token_type::AMP) ++at;
     return ((len == 1 && active_tparams.contains(t))
-            || !resolve_class(t).empty() || cls_tpl || !resolve_enum(t).empty()
+            || !resolve_class(t).empty() || cls_tpl || !resolve_interface(t).empty() || ic_tpl
+            || !resolve_enum(t).empty()
             || is_lib_type(t) || !resolve_lib_type(t).empty())
         && get(at).get_type() == token_type::WORDS;
 }

@@ -188,7 +188,8 @@ inline llvm::Value* emit_spawn(CodegenContext& ctx, const std::string& fname,
 
 inline llvm::Value* call_user_converted(CodegenContext& ctx, const std::string& q,
                                         const std::vector<llvm::Value*>& vals,
-                                        const std::vector<std::string>& types)
+                                        const std::vector<std::string>& types,
+                                        const std::vector<const Expression*>* origs = nullptr)
 {
     auto ov = ctx.overloads.find(q);
     if (ov == ctx.overloads.end()) return nullptr;
@@ -231,7 +232,16 @@ inline llvm::Value* call_user_converted(CodegenContext& ctx, const std::string& 
         out.push_back(best->defaults[i]->codegen_expected(ctx, best->types[i]));
 
     for (size_t i = 0; i < out.size(); ++i)
+    {
+        if (i < vals.size())
+        {
+            out[i] = wrap_native_if_needed(ctx, out[i], best->types[i],
+                                           (origs && i < origs->size()) ? (*origs)[i] : nullptr);
+            if (!llvm::isa<llvm::ConstantPointerNull>(out[i]))
+                check_class_assign(ctx, out[i], best->types[i]);
+        }
         out[i] = coerceToType(out[i], fty->getParamType(i), ctx.builder);
+    }
 
     llvm::Value* r = ctx.builder.CreateCall(fn, out);
     auto& rt = ctx.func_ret[key];
@@ -314,7 +324,8 @@ public:
     }
 
     static llvm::Value* call(CodegenContext& context, const std::string& full_name,
-                         std::vector<llvm::Value*> args_values)
+                         std::vector<llvm::Value*> args_values,
+                         const std::vector<const Expression*>* origs = nullptr)
     {
         std::string name = full_name;
         bool std_only = name.starts_with("std::");
@@ -329,7 +340,7 @@ public:
 
         if (!std_only)
             for (auto& q : cands)
-                if (auto* r = call_user_converted(context, q, args_values, arg_type_names))
+                if (auto* r = call_user_converted(context, q, args_values, arg_type_names, origs))
                     return r;
 
         std::vector<std::string> widened = arg_type_names;
@@ -383,6 +394,11 @@ public:
             llvm::Value* a = args[i]->is_null_literal()
                 ? llvm::Constant::getNullValue(lt)
                 : args[i]->codegen_expected(ctx, f.type);
+            if (!args[i]->is_null_literal())
+            {
+                a = wrap_native_if_needed(ctx, a, f.type, args[i].get());
+                check_class_assign(ctx, a, f.type);
+            }
             v = b.CreateInsertValue(v, coerceToType(a, lt, b), {(unsigned)idx});
         }
         ctx.value_types[v] = st;
@@ -481,8 +497,9 @@ public:
         if (has_named() || ctx_args) return codegen_named(context);
 
         std::vector<llvm::Value*> vals;
-        for (auto& a : args) vals.push_back(a->codegen(context));
-        return call(context, name, std::move(vals));
+        std::vector<const Expression*> origs;
+        for (auto& a : args) { vals.push_back(a->codegen(context)); origs.push_back(a.get()); }
+        return call(context, name, std::move(vals), &origs);
     }
 
     std::string to_str() const override

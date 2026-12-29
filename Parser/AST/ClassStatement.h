@@ -131,12 +131,14 @@ public:
             if (f.init && !f.init->is_null_literal())
             {
                 v = f.init->gen_expected(ctx, f.type);
+                v = wrap_native_if_needed(ctx, v, f.type, f.init.get());
                 check_class_assign(ctx, v, f.type);
                 v = coerceToType(v, lt, b);
             }
             else if (is_container(f.type)) v = emit_container_new(ctx, f.type);
             else if (is_struct(f.type))    v = emit_struct_default(ctx, f.type);
             else if (f.type == "string")   v = b.CreateGlobalStringPtr("");
+            else if (is_rc_type(f.type))   v = llvm::ConstantPointerNull::get(b.getPtrTy());
 
             if (v) b.CreateStore(v, b.CreateStructGEP(ci.st, self, (unsigned)i + ci.off));
         }
@@ -229,11 +231,15 @@ class ClassDefineStatement : public Statement
     std::vector<MethodDecl> ctors;
     bool is_struct_;
     bool is_abstract_;
+    bool is_interface_ = false;
+    std::vector<std::string> interfaces;
 
 public:
     explicit ClassDefineStatement(std::string name, std::string parent = "", bool st = false,
                                   bool ab = false)
         : name(std::move(name)), parent(std::move(parent)), is_struct_(st), is_abstract_(ab) {}
+    void set_interface(bool v) { is_interface_ = v; }
+    void set_interfaces(std::vector<std::string> v) { interfaces = std::move(v); }
     void set_dtor(std::shared_ptr<Statement> b, bool ht = false) { dtor_body = std::move(b); dtor_has_try = ht; }
     void add_field(FieldInfo f)   { fields.push_back(std::move(f)); }
     void add_method(MethodDecl m) { methods.push_back(std::move(m)); }
@@ -244,6 +250,7 @@ public:
     {
         std::vector<std::string> d;
         if (!parent.empty()) d.push_back(parent);
+        for (const auto& i : interfaces) d.push_back(i);
         auto add = [&](const std::string& t) { if (is_struct(t)) d.push_back(t); };
         for (auto& f : fields)  add(f.type);
         for (auto& m : methods) { add(m.ret); for (auto& a : m.arg_types) add(a); }
@@ -254,12 +261,83 @@ public:
     void declare(CodegenContext& ctx) const
     {
         auto& b = ctx.builder;
+
+        if (is_interface_)
+        {
+            InterfaceInfo ii;
+            ii.bases = interfaces;
+            for (const auto& base : interfaces)
+            {
+                auto bit = ctx.interfaces.find(base);
+                if (bit == ctx.interfaces.end())
+                    throw std::runtime_error("Unknown base interface '" + base + "' of '" + name + "'");
+                for (const auto& [k, bmi] : bit->second.methods)
+                {
+                    auto it = ii.methods.find(k);
+                    if (it != ii.methods.end())
+                    {
+                        if (it->second.ret != bmi.ret)
+                            throw std::runtime_error("Interface '" + name + "' inherits incompatible return types for '" + k + "'");
+                        continue;
+                    }
+                    ii.methods[k] = bmi;
+                }
+            }
+
+            std::vector<std::string> new_keys;
+            for (const auto& m : methods)
+            {
+                std::string key = mangle_name(m.name, m.arg_types);
+                if (std::find(ii.own_keys.begin(), ii.own_keys.end(), key) != ii.own_keys.end()
+                    || std::find(new_keys.begin(), new_keys.end(), key) != new_keys.end())
+                    throw std::runtime_error("Duplicate method '" + m.name + "' with these parameter types in interface '" + name + "'");
+                auto it = ii.methods.find(key);
+                if (it != ii.methods.end())
+                {
+                    if (it->second.ret != m.ret)
+                        throw std::runtime_error("Interface '" + name + "' redeclares method '" + m.name
+                                                 + "' with a different return type ('" + m.ret + "' vs '"
+                                                 + it->second.ret + "')");
+                    continue;
+                }
+                new_keys.push_back(key);
+                ii.own_keys.push_back(key);
+
+                MethodInfo mi{};
+                mi.fn = nullptr;
+                mi.ret = m.ret;
+                mi.args = m.arg_types;
+                mi.is_public = true;
+                mi.slot = -1;
+                mi.is_static = false;
+                mi.names = m.arg_names;
+                mi.owner = name;
+                std::vector<llvm::Type*> params{b.getPtrTy()};
+                for (const auto& t : m.arg_types) params.push_back(type_to_llvm(t, b));
+                mi.fty = llvm::FunctionType::get(type_to_llvm(m.ret, b), params, false);
+                ii.methods[key] = mi;
+            }
+
+            ii.base_slot = (int)ctx.next_iface_slot;
+            uint64_t block = 1;
+            while (block < (uint64_t)std::max<size_t>(size_t(1), new_keys.size())) block <<= 1;
+            ctx.next_iface_slot += block;
+            for (size_t i = 0; i < new_keys.size(); ++i)
+                ii.methods[new_keys[i]].slot = ii.base_slot + (int)i;
+
+            ctx.interfaces[name] = std::move(ii);
+            return;
+        }
+
         ClassInfo ci;
         ci.st = llvm::StructType::create(ctx.context, name);
         ci.parent = parent;
         ci.is_struct = is_struct_;
         ci.is_abstract = is_abstract_;
         ci.off = is_struct_ ? 0 : 2;
+        if (!is_struct_) ci.type_id = ++ctx.next_type_id;
+        auto* typeid_const = llvm::ConstantExpr::getIntToPtr(
+            llvm::ConstantInt::get(b.getInt64Ty(), ci.type_id), b.getPtrTy());
 
         if (!parent.empty())
         {
@@ -270,8 +348,21 @@ public:
             ci.pure_keys = p.pure_keys;
             ci.statics   = p.statics;
             ci.ctors     = p.ctors;
+            if (!is_struct_ && ci.vslots.size() > 1) ci.vslots[1] = typeid_const;
         }
-        else if (!is_struct_) { ci.vslots.push_back(nullptr); ci.pure_keys.push_back(""); }
+        else if (!is_struct_)
+        {
+            ci.vslots.push_back(nullptr);
+            ci.vslots.push_back(typeid_const);
+            ci.pure_keys.push_back("");
+            ci.pure_keys.push_back("");
+        }
+
+        ci.interfaces = interfaces;
+        if (!parent.empty())
+            for (const auto& pi : get_class(ctx, parent).interfaces)
+                if (std::find(ci.interfaces.begin(), ci.interfaces.end(), pi) == ci.interfaces.end())
+                    ci.interfaces.push_back(pi);
 
         for (auto f : fields)
         {
@@ -335,6 +426,10 @@ public:
             }
         }
 
+        std::unordered_set<int> used_cslots;
+        for (auto& [k, cm] : ci.methods)
+            if (cm.slot >= 0) used_cslots.insert(cm.slot);
+
         for (auto& m : methods)
         {
             auto key = mangle_name(m.name, m.arg_types);
@@ -351,7 +446,14 @@ public:
                 continue;
             }
             if (m.is_override && !ci.methods.contains(key))
-                throw std::runtime_error("Method '" + m.name + "' marked 'override' does not override anything!");
+            {
+                bool in_iface = false;
+                for (const auto& iface : ci.interfaces)
+                    if (ctx.interfaces.contains(iface) && ctx.interfaces.at(iface).methods.contains(key))
+                    { in_iface = true; break; }
+                if (!in_iface)
+                    throw std::runtime_error("Method '" + m.name + "' marked 'override' does not override anything!");
+            }
 
             // Abstract methods get a stub function in the vtable slot. A concrete
             // override replaces the stub and clears the corresponding pure key.
@@ -373,9 +475,18 @@ public:
             }
             else
             {
-                slot = (int)ci.vslots.size();
-                ci.vslots.push_back(fn);
-                ci.pure_keys.push_back(m.is_abstract ? key : "");
+                slot = 2;
+                while (used_cslots.contains(slot) || slot >= 1024) ++slot;
+                if (slot >= 1024)
+                    throw std::runtime_error("Class '" + name + "' has too many methods (limit 1022)");
+                used_cslots.insert(slot);
+                if ((size_t)slot >= ci.vslots.size())
+                {
+                    ci.vslots.resize((size_t)slot + 1, nullptr);
+                    ci.pure_keys.resize((size_t)slot + 1, "");
+                }
+                ci.vslots[slot] = fn;
+                ci.pure_keys[slot] = m.is_abstract ? key : "";
             }
 
             ci.methods[key] = {fn, m.ret, m.arg_types, m.is_public, slot, false, m.arg_names, m.defaults};
@@ -399,8 +510,72 @@ public:
             throw std::runtime_error("Class '" + name + "' must be 'abstract' or implement: " + list);
         }
 
+        // Fill interface vtable slots (global deterministic slots >= next_iface_slot).
+        // Walk the transitive base interfaces too: a flat interface map keeps one
+        // slot per signature, whereas unrelated bases (IC : IA, IB) may give the
+        // same signature different slots. All such slots point to one method.
+        std::unordered_map<int, llvm::Function*> ifill;
+        std::vector<std::string> missing_iface;
+        std::unordered_set<std::string> seen_missing_iface;
+        size_t max_islot = ci.vslots.size();
+
+        std::unordered_set<std::string> ifaces_seen;
+        std::vector<std::string> iface_stack = ci.interfaces;
+        while (!iface_stack.empty())
+        {
+            std::string iface = iface_stack.back();
+            iface_stack.pop_back();
+            if (!ifaces_seen.insert(iface).second) continue;
+
+            auto iit = ctx.interfaces.find(iface);
+            if (iit == ctx.interfaces.end()) continue;
+            for (const auto& b : iit->second.bases) iface_stack.push_back(b);
+
+            for (const auto& [ikey, imi] : iit->second.methods)
+            {
+                if (imi.slot >= 0) max_islot = std::max(max_islot, (size_t)imi.slot + 1);
+
+                bool impl = false;
+                llvm::Function* impl_fn = nullptr;
+                auto mit = ci.methods.find(ikey);
+                if (mit != ci.methods.end())
+                {
+                    if (mit->second.ret != imi.ret)
+                        throw std::runtime_error("Method implementing interface '" + iface + "' has return type '"
+                                                 + mit->second.ret + "', expected '" + imi.ret + "'");
+                    int ms = mit->second.slot;
+                    bool is_pure = (ms >= 0 && ms < (int)ci.pure_keys.size() && !ci.pure_keys[ms].empty());
+                    if (!is_pure) { impl = true; impl_fn = mit->second.fn; }
+                }
+                if (impl)
+                {
+                    if (imi.slot >= 0) ifill[imi.slot] = impl_fn;
+                }
+                else if (!is_abstract_ && seen_missing_iface.insert(ikey).second)
+                {
+                    std::string mname = ikey.substr(0, ikey.find('#'));
+                    missing_iface.push_back(mname);
+                }
+            }
+        }
+        if (!missing_iface.empty())
+        {
+            std::string list;
+            for (size_t i = 0; i < missing_iface.size(); ++i)
+                list += (i ? ", " : "") + missing_iface[i];
+            throw std::runtime_error("Class '" + name + "' must be 'abstract' or implement interface method(s): " + list);
+        }
+        if (ci.vslots.size() < max_islot)
+        {
+            ci.vslots.resize(max_islot, nullptr);
+            ci.pure_keys.resize(max_islot, "");
+        }
+        for (auto& [s, f] : ifill) ci.vslots[s] = f;
+
         auto* arrTy = llvm::ArrayType::get(b.getPtrTy(), ci.vslots.size());
         std::vector<llvm::Constant*> init(ci.vslots.begin(), ci.vslots.end());
+        for (auto& c : init)
+            if (!c) c = llvm::ConstantPointerNull::get(b.getPtrTy());
         ci.vtable = new llvm::GlobalVariable(ctx.module, arrTy, true,
             llvm::GlobalValue::InternalLinkage, llvm::ConstantArray::get(arrTy, init), name + ".vtable");
 
@@ -409,7 +584,7 @@ public:
 
     void codegen(CodegenContext& ctx) const override
     {
-        if (is_struct_) return;
+        if (is_struct_ || is_interface_) return;
 
         auto& ci = ctx.classes.at(name);
 
@@ -455,6 +630,7 @@ public:
 
     llvm::Value* codegen(CodegenContext& ctx) const override
     {
+        if (is_interface(cls)) throw std::runtime_error("Cannot instantiate interface '" + cls + "'");
         if (is_struct(cls)) throw std::runtime_error("Struct '" + cls + "' is a value: create it as Name(...), no 'new'");
 
         auto& ci = get_class(ctx, cls);
@@ -578,6 +754,7 @@ public:
         llvm::Type* lt = type_to_llvm(ft, ctx.builder);
         llvm::Value* v = value->is_null_literal() ? llvm::Constant::getNullValue(lt)
                                                   : value->codegen_expected(ctx, ft);
+        v = wrap_native_if_needed(ctx, v, ft, value.get());
         if (!value->is_null_literal()) check_class_assign(ctx, v, ft);
         v = coerceToType(v, lt, ctx.builder);
 
@@ -663,7 +840,7 @@ public:
             }
 
 
-            if (!is_container(type) && !is_lib_type(type) && !is_class(type))
+            if (is_interface(type) || (!is_container(type) && !is_lib_type(type) && !is_class(type)))
                 throw std::runtime_error("Cannot delete a value of type '" + type + "'!");
 
             if (is_local) raii_release_var(ctx, name);

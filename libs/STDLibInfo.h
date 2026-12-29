@@ -43,6 +43,16 @@ inline bool is_const_qualified(const std::string& t) { return t.starts_with("con
 
 inline bool is_struct(const std::string& t) { return struct_names.contains(strip_type_const(t)); }
 
+inline std::unordered_set<std::string> interface_names;
+inline std::unordered_map<std::string, std::vector<std::string>> interface_bases;
+inline std::unordered_map<std::string, std::vector<std::string>> class_interfaces;
+
+struct IfaceSig { std::string name, ret; std::vector<std::string> args; };
+inline std::unordered_map<std::string, std::vector<IfaceSig>> interface_method_sigs;
+inline std::vector<std::pair<std::string, std::string>> native_iface_links;
+
+inline bool is_interface(const std::string& t) { return interface_names.contains(strip_type_const(t)); }
+
 inline std::unordered_map<std::string, StdlibVarInfo> stdlib_vars;
 
 inline std::unordered_map<std::string, StdlibFunctionInfo> stdlib_symbols;
@@ -149,6 +159,105 @@ inline const StdlibFunctionInfo* find_lib_method(const std::string& type, const 
         t = lt->second.parent;
     }
     return nullptr;
+}
+
+inline bool interface_is_a(std::string from, std::string to)
+{
+    from = strip_type_const(from);
+    to = strip_type_const(to);
+    if (from.empty() || to.empty()) return false;
+
+    std::vector<std::string> stack{from};
+    std::unordered_set<std::string> visited;
+    while (!stack.empty())
+    {
+        std::string cur = stack.back();
+        stack.pop_back();
+        if (cur == to) return true;
+        if (!visited.insert(cur).second) continue;
+        auto it = interface_bases.find(cur);
+        if (it != interface_bases.end())
+            for (auto& b : it->second) stack.push_back(b);
+    }
+    return false;
+}
+
+inline void collect_iface_sigs(const std::string& iface, std::vector<IfaceSig>& out,
+                               std::unordered_set<std::string>& visited)
+{
+    if (!visited.insert(iface).second) return;
+    auto it = interface_method_sigs.find(iface);
+    if (it != interface_method_sigs.end())
+        out.insert(out.end(), it->second.begin(), it->second.end());
+    auto bit = interface_bases.find(iface);
+    if (bit != interface_bases.end())
+        for (const auto& b : bit->second) collect_iface_sigs(b, out, visited);
+}
+
+inline bool lib_implements_iface(const std::string& lib_type, const std::string& iface)
+{
+    std::vector<IfaceSig> sigs;
+    std::unordered_set<std::string> visited;
+    collect_iface_sigs(iface, sigs, visited);
+
+    for (const auto& s : sigs)
+    {
+        const StdlibFunctionInfo* info = find_lib_method(lib_type, s.name, s.args);
+        if (!info || info->return_type != s.ret || info->arg_types.size() != s.args.size() + 1)
+            return false;
+    }
+    return true;
+}
+
+// Distance for implicit reference upcasts (class -> interface, interface -> base interface).
+// Returns 0 for identical types, positive distance on upcast, -1 when not implicitly convertible.
+inline int ref_upcast_distance(const std::string& from, const std::string& to)
+{
+    std::string f = strip_type_const(from), t = strip_type_const(to);
+    if (f.empty() || t.empty()) return -1;
+    if (f == t) return 0;
+
+    if (is_interface(t))
+    {
+        if (is_interface(f))
+        {
+            std::vector<std::string> cur{f};
+            std::unordered_set<std::string> seen{f};
+            for (int d = 1; d <= 256 && !cur.empty(); ++d)
+            {
+                std::vector<std::string> nxt;
+                for (const auto& c : cur)
+                {
+                    auto it = interface_bases.find(c);
+                    if (it == interface_bases.end()) continue;
+                    for (const auto& b : it->second)
+                    {
+                        if (b == t) return d;
+                        if (seen.insert(b).second) nxt.push_back(b);
+                    }
+                }
+                cur = std::move(nxt);
+            }
+            return -1;
+        }
+        if (class_names.contains(f) && !is_struct(f))
+        {
+            int base_d = 1;
+            for (std::string c = f; !c.empty(); c = class_parent.count(c) ? class_parent.at(c) : "")
+            {
+                auto it = class_interfaces.find(c);
+                if (it != class_interfaces.end())
+                    for (const auto& iface : it->second)
+                        if (interface_is_a(iface, t)) return base_d;
+                if (class_parent.find(c) == class_parent.end()) break;
+                ++base_d;
+            }
+            return -1;
+        }
+        if (is_lib_type(f)) return lib_implements_iface(f, t) ? 1 : -1;
+        return -1;
+    }
+    return -1;
 }
 
 inline bool is_pointer(const std::string& t)

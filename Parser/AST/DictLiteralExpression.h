@@ -45,6 +45,11 @@ public:
             llvm::Value* vv = val->is_null_literal()
                 ? llvm::Constant::getNullValue(type_to_llvm(v, ctx.builder))
                 : val->codegen_expected(ctx, v);
+            if (!val->is_null_literal())
+            {
+                vv = wrap_native_if_needed(ctx, vv, v, val.get());
+                check_class_assign(ctx, vv, v);
+            }
             raii_release_expr(ctx, *val);
             emit_dict_set(ctx, expected, d, kv, vv);
         }

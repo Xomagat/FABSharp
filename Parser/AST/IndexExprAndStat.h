@@ -40,6 +40,11 @@ public:
             llvm::Value* v = value.is_null_literal()
                 ? llvm::Constant::getNullValue(et)
                 : value.codegen_expected(ctx, elem);
+            if (!value.is_null_literal())
+            {
+                v = wrap_native_if_needed(ctx, v, elem, &value);
+                check_class_assign(ctx, v, elem);
+            }
             raii_release_expr(ctx, value);
             v = coerceToType(v, et, b);
 
@@ -55,6 +60,11 @@ public:
             llvm::Value* vv = value.is_null_literal()
                 ? llvm::Constant::getNullValue(type_to_llvm(v, b))
                 : value.codegen_expected(ctx, v);
+            if (!value.is_null_literal())
+            {
+                vv = wrap_native_if_needed(ctx, vv, v, &value);
+                check_class_assign(ctx, vv, v);
+            }
             raii_release_expr(ctx, value);
             emit_dict_set(ctx, t, base, kv, vv);
             return;
@@ -73,6 +83,11 @@ public:
         llvm::Value* v = value.is_null_literal()
             ? llvm::Constant::getNullValue(et)
             : value.codegen_expected(ctx, elem);
+        if (!value.is_null_literal())
+        {
+            v = wrap_native_if_needed(ctx, v, elem, &value);
+            check_class_assign(ctx, v, elem);
+        }
         raii_release_expr(ctx, value);
         v = coerceToType(v, et, b);
 
@@ -251,6 +266,7 @@ public:
             : value->codegen_expected(ctx, t);
         if (!value->is_null_literal())
         {
+            v = wrap_native_if_needed(ctx, v, t, value.get());
             check_enum_assign(ctx, v, t);
             check_class_assign(ctx, v, t);
         }

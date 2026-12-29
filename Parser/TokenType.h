@@ -57,6 +57,7 @@ enum token_type
     IS,             // Command is
     ABSTRACT,       // Abstract class or method
     OVERRIDE,       // Explicit method override
+    INTERFACE,      // Interface declaration
 
     NULLVAL,        // Value null
     TRUEVAL,        // Value true
@@ -149,6 +150,7 @@ inline std::unordered_map<token_type, std::string> tokens_string = {
     {IS,         "is"},
     {ABSTRACT,   "abstract"},
     {OVERRIDE,   "override"},
+    {INTERFACE,  "interface"},
 
     {NULLVAL,    "null"},
     {TRUEVAL,    "true"},

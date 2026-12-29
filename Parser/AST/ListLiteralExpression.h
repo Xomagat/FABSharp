@@ -51,7 +51,11 @@ public:
         llvm::Value* list = emit_list_new(ctx, list_type);
 
         StdlibFunctionInfo info{"fab_list_addend_" + elem, "void", {list_type, elem}};
-        for (auto* v : vals) emit_list_addend(ctx, list_type, list, v);
+        for (auto* v : vals)
+        {
+            emit_list_addend(ctx, list_type, list, v);
+            if (is_rc_type(elem)) emit_drop_fresh(ctx, v);
+        }
 
         return list;
     }
@@ -69,8 +73,14 @@ public:
             llvm::Value* v = item->is_null_literal()
                 ? llvm::Constant::getNullValue(type_to_llvm(elem, ctx.builder))
                 : item->codegen_expected(ctx, elem);
+            if (!item->is_null_literal())
+            {
+                v = wrap_native_if_needed(ctx, v, elem, item.get());
+                check_class_assign(ctx, v, elem);
+            }
             raii_release_expr(ctx, *item);
             emit_list_addend(ctx, expected, list, v);
+            if (!item->is_null_literal() && is_rc_type(elem)) emit_drop_fresh(ctx, v);
         }
         return list;
     }

@@ -62,6 +62,7 @@ struct TemplateDef
     SrcLoc loc;
     bool is_class = false;
     bool is_struct = false;
+    bool is_interface = false;
 };
 
 class Parser
@@ -99,6 +100,8 @@ private:
     std::string qualify(const std::string& n) const;
     std::string resolve(const std::unordered_set<std::string>& known, const std::string& n) const;
     std::string resolve_class(const std::string& n) const { return resolve(class_names, n); }
+    std::string resolve_interface(const std::string& n) const { return resolve(interface_names, n); }
+    std::string resolve_iface_template(const std::string& n) const;
     std::string resolve_enum(const std::string& n) const  { return resolve(enum_names, n); }
     std::string resolve_lib_type(const std::string& n) const;
     std::string resolve_template(const std::string& n) const;
@@ -129,6 +132,7 @@ private:
     std::unique_ptr<Statement> for_statement();
     std::unique_ptr<Statement> class_definition(bool is_struct = false, size_t stmt_begin = 0,
                                                 bool is_abstract = false);
+    std::unique_ptr<Statement> interface_definition(size_t stmt_begin = 0);
     std::unique_ptr<Statement> enum_definition();
     std::unique_ptr<Statement> try_statement();
     std::unique_ptr<Statement> switch_statement();

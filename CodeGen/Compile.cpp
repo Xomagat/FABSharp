@@ -1,6 +1,8 @@
 #include "Compile.h"
 
+#include <algorithm>
 #include <fstream>
+#include <map>
 
 static std::unordered_set<const Statement*> declare_classes(CodegenContext& ctx, std::vector<std::unique_ptr<Statement>>& stmts)
 {
@@ -11,22 +13,195 @@ static std::unordered_set<const Statement*> declare_classes(CodegenContext& ctx,
                 g_diags.push_back(FabError("Class '" + c->get_name() + "' is already defined", c->loc));
 
     std::unordered_set<const Statement*> declared;
-    std::unordered_set<std::string> visited;
+    std::unordered_map<std::string, int> state; // 0 = new, 1 = on stack, 2 = done
 
-    std::function<void(ClassDefineStatement*)> go = [&](ClassDefineStatement* c)
+    std::function<bool(ClassDefineStatement*)> go = [&](ClassDefineStatement* c) -> bool
     {
-        if (!visited.insert(c->get_name()).second) return;
+        int st = state[c->get_name()];
+        if (st == 2) return declared.contains(c);
+        if (st == 1)
+        {
+            g_diags.push_back(FabError("Cyclic inheritance involving '" + c->get_name() + "'", c->loc));
+            return false;
+        }
+        state[c->get_name()] = 1;
+        bool ok = true;
         for (auto& d : c->deps())
-            if (auto it = by_name.find(d); it != by_name.end()) go(it->second);
-        try { c->declare(ctx); declared.insert(c); }
-        catch (const FabError& e)           { g_diags.push_back(e); }
-        catch (const std::runtime_error& e) { g_diags.push_back(FabError(e.what(), c->loc)); }
+            if (auto it = by_name.find(d); it != by_name.end())
+                if (!go(it->second)) ok = false;
+        state[c->get_name()] = 2;
+        if (!ok) return false;
+
+        try { c->declare(ctx); declared.insert(c); return true; }
+        catch (const FabError& e)           { g_diags.push_back(e); return false; }
+        catch (const std::runtime_error& e) { g_diags.push_back(FabError(e.what(), c->loc)); return false; }
     };
 
     for (auto& s : stmts)
         if (auto* c = dynamic_cast<ClassDefineStatement*>(s.get()))
             if (by_name[c->get_name()] == c) go(c);
     return declared;
+}
+
+// Build FAB RC wrapper types (vtable + dtor + interface method thunks) for native
+// library types that declared `implements <lib_type> <iface>` in a manifest.
+static void prepare_native_wraps(CodegenContext& ctx)
+{
+    if (native_iface_links.empty()) return;
+
+    std::map<std::string, std::vector<std::string>> by_lib;
+    for (const auto& [lt, raw_iface] : native_iface_links)
+    {
+        if (!lib_types.contains(lt))
+        {
+            g_diags.push_back(FabError("Unknown native type '" + lt + "' in implements"));
+            continue;
+        }
+        std::string in;
+        if (interface_names.contains(raw_iface))
+            in = raw_iface;
+        else
+        {
+            std::vector<std::string> matches;
+            std::string suf = "::" + raw_iface;
+            for (const auto& cand : interface_names)
+                if (cand.size() >= suf.size()
+                    && cand.compare(cand.size() - suf.size(), suf.size(), suf) == 0)
+                    matches.push_back(cand);
+            if (matches.size() == 1) in = matches[0];
+            else if (matches.empty())
+            {
+                g_diags.push_back(FabError("Unknown interface '" + raw_iface
+                                           + "' in implements for native type '" + lt + "'"));
+                continue;
+            }
+            else
+            {
+                g_diags.push_back(FabError("Ambiguous interface '" + raw_iface
+                                           + "' in implements for native type '" + lt + "'"));
+                continue;
+            }
+        }
+        by_lib[lt].push_back(in);
+    }
+
+    llvm::IRBuilder<> ib(ctx.context);
+    auto* ptrTy = ib.getPtrTy();
+    auto* i64Ty = ib.getInt64Ty();
+
+    for (auto& [lt, ifaces] : by_lib)
+    {
+        std::sort(ifaces.begin(), ifaces.end());
+        ifaces.erase(std::unique(ifaces.begin(), ifaces.end()), ifaces.end());
+
+        NativeWrapInfo nw;
+        nw.lib_type = lt;
+        nw.ifaces = ifaces;
+        nw.st = llvm::StructType::create(ctx.context, "fab.nativewrap." + lt);
+        nw.st->setBody({ptrTy, i64Ty, ptrTy});
+        nw.type_id = ++ctx.next_type_id;
+
+        // Called by fab_release right before fab_obj_free(o); frees only the native handle.
+        nw.dtor = llvm::Function::Create(
+            llvm::FunctionType::get(ib.getVoidTy(), {ptrTy}, false),
+            llvm::Function::InternalLinkage, "wrap.dtor." + lt, ctx.module);
+        {
+            auto* entry = llvm::BasicBlock::Create(ctx.context, "entry", nw.dtor);
+            llvm::IRBuilder<> db(entry);
+            llvm::Value* handle = db.CreateLoad(ptrTy, db.CreateStructGEP(nw.st, nw.dtor->getArg(0), 2));
+            std::string fsym = lib_free_symbol(lt);
+            if (!fsym.empty())
+            {
+                auto freeFn = ctx.module.getOrInsertFunction(fsym,
+                    llvm::FunctionType::get(db.getVoidTy(), {ptrTy}, false));
+                db.CreateCall(freeFn, {handle});
+            }
+            db.CreateRetVoid();
+        }
+
+        struct IfSlotGroup { MethodInfo mi{}; std::vector<int> slots; };
+        std::map<std::string, IfSlotGroup> groups;
+        std::unordered_set<std::string> visited_ifaces;
+        std::vector<std::string> iface_stack = ifaces;
+        while (!iface_stack.empty())
+        {
+            std::string in = iface_stack.back();
+            iface_stack.pop_back();
+            if (!visited_ifaces.insert(in).second) continue;
+            auto iit = ctx.interfaces.find(in);
+            if (iit == ctx.interfaces.end())
+            {
+                g_diags.push_back(FabError("Interface '" + in + "' in implements is not defined"));
+                continue;
+            }
+            for (const auto& b : iit->second.bases) iface_stack.push_back(b);
+            for (const auto& [ikey, imi] : iit->second.methods)
+            {
+                auto& g = groups[ikey];
+                if (g.slots.empty()) g.mi = imi;
+                else if (g.mi.ret != imi.ret)
+                    g_diags.push_back(FabError("Native type '" + lt + "' has conflicting return types for '"
+                                               + ikey + "' across implemented interfaces"));
+                if (std::find(g.slots.begin(), g.slots.end(), imi.slot) == g.slots.end())
+                    g.slots.push_back(imi.slot);
+            }
+        }
+
+        std::map<std::string, llvm::Function*> thunks;
+        for (auto& [ikey, g] : groups)
+        {
+            const MethodInfo& imi = g.mi;
+            std::string mname = ikey.substr(0, ikey.find('#'));
+            const StdlibFunctionInfo* info = find_lib_method(lt, mname, imi.args);
+            if (!info || info->return_type != imi.ret || info->arg_types.size() != imi.args.size() + 1)
+            {
+                g_diags.push_back(FabError("Native type '" + lt + "' does not match interface method '"
+                                           + mname + "' (expected return '" + imi.ret + "' with "
+                                           + std::to_string(imi.args.size()) + " argument(s))"));
+                continue;
+            }
+
+            llvm::Function* tf = llvm::Function::Create(imi.fty, llvm::Function::InternalLinkage,
+                                                        "wrap." + lt + "." + ikey, ctx.module);
+            auto* entry = llvm::BasicBlock::Create(ctx.context, "entry", tf);
+            llvm::IRBuilder<> tb(entry);
+            llvm::Value* handle = tb.CreateLoad(ptrTy, tb.CreateStructGEP(nw.st, tf->getArg(0), 2));
+
+            std::vector<llvm::Type*> params;
+            for (const auto& at : info->arg_types) params.push_back(type_to_llvm(at, tb));
+            auto callee = ctx.module.getOrInsertFunction(info->symbol,
+                llvm::FunctionType::get(type_to_llvm(info->return_type, tb), params, false));
+
+            std::vector<llvm::Value*> cargs{handle};
+            for (size_t i = 0; i < imi.args.size(); ++i)
+                cargs.push_back(coerceToType(tf->getArg(i + 1), params[i + 1], tb));
+            llvm::Value* r = tb.CreateCall(callee, cargs);
+            if (imi.ret == "void") tb.CreateRetVoid();
+            else tb.CreateRet(coerceToType(r, type_to_llvm(imi.ret, tb), tb));
+
+            thunks[ikey] = tf;
+        }
+
+        int max_slot = 1;
+        for (auto& [ikey, g] : groups)
+            for (int s : g.slots) max_slot = std::max(max_slot, s);
+
+        std::vector<llvm::Constant*> slots((size_t)max_slot + 1, llvm::ConstantPointerNull::get(ptrTy));
+        slots[0] = nw.dtor;
+        slots[1] = llvm::ConstantExpr::getIntToPtr(llvm::ConstantInt::get(i64Ty, nw.type_id), ptrTy);
+        for (auto& [ikey, g] : groups)
+        {
+            auto tit = thunks.find(ikey);
+            if (tit == thunks.end()) continue;
+            for (int s : g.slots) slots[(size_t)s] = tit->second;
+        }
+
+        auto* arrTy = llvm::ArrayType::get(ptrTy, slots.size());
+        nw.vtable = new llvm::GlobalVariable(ctx.module, arrTy, true,
+            llvm::GlobalValue::InternalLinkage, llvm::ConstantArray::get(arrTy, slots),
+            "vtable.native." + lt);
+        ctx.native_wraps[lt] = std::move(nw);
+    }
 }
 
 static void gen_all(CodegenContext& ctx, std::vector<std::unique_ptr<Statement>>& stmts,
@@ -104,6 +279,9 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
     bool has_user_main = false;
 
     auto declared = declare_classes(ctx, statements);
+    if (!g_diags.empty()) return;
+
+    prepare_native_wraps(ctx);
     if (!g_diags.empty()) return;
 
     for (auto& stmt : statements)

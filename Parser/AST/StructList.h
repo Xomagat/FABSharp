@@ -116,7 +116,7 @@ inline void check_list_method(const std::string& list_type, const std::string& n
 {
     std::string e = list_elem(list_type);
     if (is_struct(e)) return;
-    if (!(is_class(e) || is_container(e) || is_lib_type(e))) return;
+    if (!(is_class(e) || is_interface(e) || is_container(e) || is_lib_type(e))) return;
 
     static const std::unordered_set<std::string> bad = {"sort", "sort_desc", "min", "max", "sum", "join"};
     if (bad.contains(name))

@@ -32,17 +32,36 @@ public:
             return b.getInt1(false);
 
         llvm::Value* v = expr->codegen(ctx);
-        std::string src = type_of(ctx, v);
+        std::string src = strip_type_const(type_of(ctx, v));
+        std::string tgt = strip_type_const(target);
 
-        if (is_class(target))
+        if (is_interface(tgt) || (is_class(tgt) && !is_struct(tgt)))
         {
-            if (!is_class(src))
-                return b.getInt1(false);
-
             if (llvm::isa<llvm::ConstantPointerNull>(v))
                 return b.getInt1(false);
 
-            return b.getInt1(class_is_a(ctx, src, target));
+            // A raw native library handle is not a FAB object with a vtable.
+            if (is_lib_type(src))
+            {
+                bool ok = false;
+                if (is_interface(tgt))
+                    for (std::string p = src; !p.empty() && lib_types.contains(p); p = lib_types.at(p).parent)
+                        if (lib_implements_iface(p, tgt)) { ok = true; break; }
+                return b.getInt1(ok);
+            }
+
+            if (!is_class(src) && !is_interface(src))
+                return b.getInt1(false);
+
+            return emit_ref_is_instance(ctx, v, tgt, false);
+        }
+
+        if (is_lib_type(tgt))
+        {
+            if (llvm::isa<llvm::ConstantPointerNull>(v)) return b.getInt1(false);
+            if (is_lib_type(src)) return b.getInt1(lib_is_a(src, tgt));
+            if (is_interface(src)) return emit_ref_is_instance(ctx, v, tgt, false);
+            return b.getInt1(false);
         }
 
         return b.getInt1(norm(src) == norm(target));

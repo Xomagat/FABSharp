@@ -34,6 +34,7 @@ inline int conversion_cost(const std::string& from, const std::string& to)
     if (from == to) return 0;
     if (lib_is_a(from, to)) return 1;
     if (int d = class_distance(from, to); d > 0) return d;
+    if (int d = ref_upcast_distance(from, to); d > 0) return d;
 
     int a = numeric_rank(from), b = numeric_rank(to);
     if (!a || !b) return -1;
@@ -144,11 +145,20 @@ inline llvm::Value* emit_named_call(CodegenContext& ctx,
         llvm::Value* v = pre[i] ? pre[i]
                        : args[i]->is_null_literal() ? llvm::Constant::getNullValue(lt)
                        : args[i]->codegen_expected(ctx, c.types[p]);
-        if (!args[i]->is_null_literal()) check_class_assign(ctx, v, c.types[p]);
+        if (!args[i]->is_null_literal())
+        {
+            v = wrap_native_if_needed(ctx, v, c.types[p], args[i].get());
+            check_class_assign(ctx, v, c.types[p]);
+        }
         vals[p] = coerceToType(v, lt, b);
     }
     for (size_t p = 0; p < n; ++p)
-        if (!vals[p]) vals[p] = coerceToType(c.make_default(ctx, p), type_to_llvm(c.types[p], b), b);
+        if (!vals[p])
+        {
+            llvm::Value* dv = c.make_default(ctx, p);
+            dv = wrap_native_if_needed(ctx, dv, c.types[p]);
+            vals[p] = coerceToType(dv, type_to_llvm(c.types[p], b), b);
+        }
 
     return c.emit(ctx, vals);
 }
