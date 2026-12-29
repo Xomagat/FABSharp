@@ -17,8 +17,8 @@ static void span_to_prev(SrcLoc& l, const std::vector<Token>& t, int pos)
 
 static bool is_member_name(token_type t)
 {
-    return t == token_type::WORDS || t == token_type::WRITE
-        || t == token_type::WRITELN || t == token_type::INPUT_IN;
+    return t == token_type::WORDS || t == token_type::TYPES
+        || t == token_type::WRITE || t == token_type::WRITELN || t == token_type::INPUT_IN;
 }
 
 Parser::Parser(std::vector<Token> tokens, std::filesystem::path base_dir, std::filesystem::path exe_dir,
@@ -1770,7 +1770,7 @@ std::unique_ptr<Expression> Parser::postfix()
     {
         if (match(token_type::DOT))
         {
-            std::string name = consume(token_type::WORDS).get_text();
+            std::string name = consume_name();
             if (match(token_type::LPARENT))
             {
                 auto call = std::make_unique<MethodCallExpression>(name, std::move(expr));
@@ -1783,7 +1783,7 @@ std::unique_ptr<Expression> Parser::postfix()
         }
         else if (match(token_type::ARROW))
         {
-            std::string name = consume(token_type::WORDS).get_text();
+            std::string name = consume_name();
             auto deref = std::make_unique<UnaryExpression>('*', std::move(expr));
             if (match(token_type::LPARENT))
             {
@@ -1833,7 +1833,7 @@ std::unique_ptr<Expression> Parser::primary_impl()
         std::string en = resolve_enum(text);
         if (!en.empty()
             && get(len).get_type() == token_type::DOT
-            && get(len + 1).get_type() == token_type::WORDS
+            && is_member_name(get(len + 1).get_type())
             && get(len + 2).get_type() != token_type::LPARENT)
         {
             std::string member = get(len + 1).get_text();
@@ -2339,6 +2339,17 @@ Token Parser::consume(token_type type)
 
     pos++;
     return t;
+}
+
+std::string Parser::consume_name()
+{
+    Token t = get(0);
+    if (is_member_name(t.get_type()))
+    {
+        pos++;
+        return t.get_text();
+    }
+    throw std::runtime_error("Token " + tokens_string[t.get_type()] + " does not match " + tokens_string[token_type::WORDS]);
 }
 
 bool is_known_type(std::string& type)

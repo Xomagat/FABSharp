@@ -9,7 +9,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <sstream>
 
 namespace
 {
@@ -33,8 +36,9 @@ namespace
         return true;
     }
 
-    // Comments in a directive line are not part of the directive. Replacing them
-    // with a space keeps tokens separated ("a/**/b" -> "a b").
+    // Comments in a directive are not part of the directive. Replacing them
+    // with a space keeps tokens separated ("a/**/b" -> "a b"). Newlines are
+    // preserved so multi-line directives with '//' comments stay intact.
     std::string strip_comments(const std::string& s)
     {
         std::string r;
@@ -50,18 +54,170 @@ namespace
                     ++i;
                     r += ' ';
                 }
+                else if (c == '\n')
+                {
+                    r += '\n';
+                }
                 continue;
             }
             if (!in_str && !in_ch && c == '/' && i + 1 < s.size())
             {
-                if (s[i + 1] == '/') break;
+                if (s[i + 1] == '/')
+                {
+                    i += 2;
+                    while (i < s.size() && s[i] != '\n') ++i;
+                    if (i < s.size()) r += '\n';
+                    continue;
+                }
                 if (s[i + 1] == '*') { in_block = true; ++i; r += ' '; continue; }
             }
-            if (c == '"' && !in_ch) in_str = !in_str;
+            if (c == '\n') { in_str = false; in_ch = false; }
+            else if (c == '\\' && (in_str || in_ch) && i + 1 < s.size())
+            {
+                r += c;
+                r += s[++i];
+                continue;
+            }
+            else if (c == '"' && !in_ch) in_str = !in_str;
             else if (c == '\'' && !in_str) in_ch = !in_ch;
             r += c;
         }
         return r;
+    }
+
+    // Checks trailing backslash continuation (whitespace or a trailing // comment
+    // after '\' is allowed). Returns true when the logical line continues.
+    bool split_continuation(const std::string& s, std::string& kept)
+    {
+        bool in_q = false, in_s = false;
+        size_t cut = s.size();
+        for (size_t k = 0; k < s.size(); ++k)
+        {
+            const char c = s[k];
+            if (in_q)
+            {
+                if (c == '\\') { ++k; continue; }
+                if (c == '"') in_q = false;
+                continue;
+            }
+            if (in_s)
+            {
+                if (c == '\\') { ++k; continue; }
+                if (c == '\'') in_s = false;
+                continue;
+            }
+            if (c == '"') { in_q = true; continue; }
+            if (c == '\'') { in_s = true; continue; }
+            if (c == '/' && k + 1 < s.size() && s[k + 1] == '/') { cut = k; break; }
+        }
+        size_t e = cut;
+        while (e > 0 && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r')) --e;
+        if (e > 0 && s[e - 1] == '\\')
+        {
+            kept = s.substr(0, e - 1);
+            return true;
+        }
+        kept = s;
+        return false;
+    }
+
+    // Finds `use "path";` imports on a single active code line (skipping comments
+    // and other literals). Returns canonical paths resolved like Parser does.
+    std::vector<std::string> line_file_uses(const std::string& line,
+                                            const std::filesystem::path& base_dir,
+                                            const std::filesystem::path& exe_dir)
+    {
+        namespace fs = std::filesystem;
+        std::vector<std::string> out;
+        bool in_str = false, in_ch = false;
+
+        for (size_t i = 0; i < line.size();)
+        {
+            const char c = line[i];
+            if (in_str || in_ch)
+            {
+                if (c == '\\') { i += (i + 1 < line.size() ? 2 : 1); continue; }
+                if (c == (in_str ? '"' : '\'')) { in_str = false; in_ch = false; }
+                ++i;
+                continue;
+            }
+            if (c == '"') { in_str = true; ++i; continue; }
+            if (c == '\'') { in_ch = true; ++i; continue; }
+            if (c == '/' && i + 1 < line.size())
+            {
+                if (line[i + 1] == '/') break;
+                if (line[i + 1] == '*')
+                {
+                    size_t close = line.find("*/", i + 2);
+                    if (close == std::string::npos) break;
+                    i = close + 2;
+                    continue;
+                }
+            }
+
+            if (i + 3 <= line.size() && line.compare(i, 3, "use") == 0)
+            {
+                const bool left_ok = i == 0 || (!ident_char(line[i - 1])
+                                                && line[i - 1] != '.' && line[i - 1] != ':');
+                size_t j = i + 3;
+                while (j < line.size() && (line[j] == ' ' || line[j] == '\t' || line[j] == '\r')) ++j;
+                if (left_ok && j < line.size() && line[j] == '"')
+                {
+                    std::string rel;
+                    ++j;
+                    bool closed_str = false;
+                    while (j < line.size())
+                    {
+                        const char sc = line[j];
+                        if (sc == '"') { closed_str = true; ++j; break; }
+                        if (sc == '\\' && j + 1 < line.size())
+                        {
+                            const char e = line[j + 1];
+                            char decoded = 0;
+                            switch (e)
+                            {
+                            case '"':  decoded = '"'; break;
+                            case '\'': decoded = '\''; break;
+                            case 'n':  decoded = '\n'; break;
+                            case 'r':  decoded = '\r'; break;
+                            case 't':  decoded = '\t'; break;
+                            case '0':  decoded = '\0'; break;
+                            case 'a':  decoded = '\a'; break;
+                            case '\\': decoded = '\\'; break;
+                            default: break;
+                            }
+                            if (decoded) { rel.push_back(decoded); j += 2; continue; }
+                            rel.push_back('\\');
+                            ++j;
+                            continue;
+                        }
+                        rel.push_back(sc);
+                        ++j;
+                    }
+
+                    if (closed_str)
+                    {
+                        fs::path found;
+                        std::error_code ec;
+                        for (const auto& dir : {base_dir, exe_dir})
+                        {
+                            fs::path cand = dir / fs::path(rel);
+                            ec.clear();
+                            if (fs::exists(cand, ec) && !ec) { found = cand; break; }
+                        }
+                        if (!found.empty())
+                        {
+                            fs::path canon = fs::canonical(found, ec);
+                            if (!ec) out.push_back(canon.string());
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+            ++i;
+        }
+        return out;
     }
 
     std::string quote_string(const std::string& s)
@@ -388,15 +544,43 @@ void Preprocessor::parse_define(const std::string& rest, int line, int col)
             while (i < rest.size() && isspace((unsigned char)rest[i])) ++i;
             if (i < rest.size() && rest[i] == ')') { ++i; break; }
 
-            std::string p;
-            if (!read_ident(rest, i, p))
-                fail(line, m.def.col, "Bad parameter in #define " + name);
-            for (const auto& q : m.params)
-                if (q == p) fail(line, m.def.col, "Duplicate macro parameter '" + p + "'");
-            m.params.push_back(p);
+            if (i + 3 <= rest.size() && rest.compare(i, 3, "...") == 0)
+            {
+                m.variadic = true;
+                m.va_name = "__VA_ARGS__";
+                i += 3;
+            }
+            else
+            {
+                std::string p;
+                if (!read_ident(rest, i, p))
+                    fail(line, m.def.col, "Bad parameter in #define " + name);
+                if (p == "__VA_ARGS__")
+                    fail(line, m.def.col, "Macro parameter name '__VA_ARGS__' is reserved in #define " + name);
+                for (const auto& q : m.params)
+                    if (q == p) fail(line, m.def.col, "Duplicate macro parameter '" + p + "'");
+
+                while (i < rest.size() && isspace((unsigned char)rest[i])) ++i;
+                if (i + 3 <= rest.size() && rest.compare(i, 3, "...") == 0)
+                {
+                    m.variadic = true;
+                    m.va_name = p;
+                    i += 3;
+                }
+                else
+                {
+                    m.params.push_back(p);
+                }
+            }
 
             while (i < rest.size() && isspace((unsigned char)rest[i])) ++i;
-            if (i < rest.size() && rest[i] == ',') { ++i; continue; }
+            if (i < rest.size() && rest[i] == ',')
+            {
+                if (m.variadic)
+                    fail(line, m.def.col, "'...' must be the last parameter in #define " + name);
+                ++i;
+                continue;
+            }
             if (i < rest.size() && rest[i] == ')') { ++i; break; }
             fail(line, m.def.col, "Expected ',' or ')' in #define " + name);
         }
@@ -406,12 +590,13 @@ void Preprocessor::parse_define(const std::string& rest, int line, int col)
     macros[name] = std::move(m);
 }
 
-void Preprocessor::handle_directive(const std::string& dir, int line, int col, bool active)
+void Preprocessor::handle_directive(const std::string& dir, int line, int col, bool active,
+                                    std::vector<IfFrame>& conds)
 {
     const std::string d = strip_comments(dir);
 
     size_t i = 1; // '#'
-    while (i < d.size() && (d[i] == ' ' || d[i] == '\t')) ++i;
+    while (i < d.size() && (d[i] == ' ' || d[i] == '\t' || d[i] == '\r' || d[i] == '\n')) ++i;
 
     std::string cmd;
     if (!read_ident(d, i, cmd))
@@ -503,56 +688,186 @@ void Preprocessor::handle_directive(const std::string& dir, int line, int col, b
 
 PPSource Preprocessor::process(const std::string& src, int file_id)
 {
-    if (file_id >= 0) file = file_id;
+    return run_file(src, file_id, {}, false);
+}
 
-    PPSource stage;
-    size_t pos = 0;
-    int line = 1;
-    int last_line = 1;
-    bool in_block = false;
+PPSource Preprocessor::process_root(const std::string& src, int file_id,
+                                    const std::filesystem::path& root_path,
+                                    const std::filesystem::path& exec_dir)
+{
+    namespace fs = std::filesystem;
+    exe_dir = exec_dir;
 
-    while (pos < src.size())
+    std::error_code ec;
+    fs::path canon = fs::canonical(root_path, ec);
+    const std::string self = ec ? root_path.lexically_normal().string() : canon.string();
+
+    visited_modules.insert(self);
+    PPSource out = run_file(src, file_id, root_path.parent_path(), true);
+    module_cache[self] = {out, file_id};
+    return out;
+}
+
+PPSource Preprocessor::process_module(const std::filesystem::path& path, int& out_fid)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path canon_path = fs::canonical(path, ec);
+    const std::string canonical = ec ? path.lexically_normal().string() : canon_path.string();
+
+    auto it = module_cache.find(canonical);
+    if (it != module_cache.end())
     {
-        const size_t nl = src.find('\n', pos);
-        const bool has_nl = nl != std::string::npos;
-        const size_t end = has_nl ? nl + 1 : src.size();
-        const std::string raw = src.substr(pos, end - pos);
-        std::string text = has_nl ? raw.substr(0, raw.size() - 1) : raw;
+        out_fid = it->second.fid;
+        return it->second.src;
+    }
+
+    // Reached via a `use` that was produced by a macro (not visible statically).
+    std::ifstream stream(canon_path);
+    std::stringstream buffer;
+    buffer << stream.rdbuf();
+    const std::string text = buffer.str();
+    const int fid = add_source(canonical, text);
+
+    visited_modules.insert(canonical);
+    PPSource out = run_file(text, fid, canon_path.parent_path(), true);
+    module_cache[canonical] = {out, fid};
+    out_fid = fid;
+    return out;
+}
+
+PPSource Preprocessor::run_file(const std::string& src, int file_id,
+                                const std::filesystem::path& base_dir, bool follow_uses)
+{
+    if (file_id < 0) file_id = file;
+    file = file_id;
+
+    struct PhysLine { std::string text; bool has_nl; };
+    std::vector<PhysLine> plines;
+    size_t p = 0;
+    while (p < src.size())
+    {
+        const size_t nl = src.find('\n', p);
+        if (nl == std::string::npos) { plines.push_back({src.substr(p), false}); break; }
+        plines.push_back({src.substr(p, nl - p), true});
+        p = nl + 1;
+    }
+
+    std::vector<IfFrame> conds;
+    PPSource result;
+    PPSource stage;
+    std::vector<std::string> imports_to_load;
+
+    bool in_block = false;
+    int last_line = 1;
+
+    auto flush_stage = [&]()
+    {
+        if (stage.text.empty()) return;
+        file = file_id;
+        PPSource ex = expand(stage, {}, 0, nullptr);
+        append(result, ex, nullptr);
+        stage = {};
+    };
+
+    for (size_t li = 0; li < plines.size(); ++li)
+    {
+        const int line = (int)li + 1;
+        const std::string text = plines[li].text;
+        const bool has_nl = plines[li].has_nl;
 
         // A UTF-8 BOM at the very start must not hide a directive on line 1.
         size_t bom = 0;
         if (line == 1 && text.size() >= 3 &&
             (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
             bom = 3;
+
         int hash = directive_hash(text.substr(bom), in_block);
         if (hash >= 0) hash += (int)bom;
         const bool active = conds.empty() || conds.back().active;
 
         if (hash >= 0)
         {
-            handle_directive(text.substr((size_t)hash), line, hash + 1, active);
-            if (has_nl) push(stage, '\n', {file, line, 1, 1}, nullptr);
+            file = file_id;
+            std::string part;
+            std::string logical_part;
+            bool more = split_continuation(text.substr((size_t)hash), logical_part);
+            std::string logical = logical_part;
+            size_t consumed = 1;
+
+            while (more && li + 1 < plines.size())
+            {
+                ++li;
+                ++consumed;
+                const std::string& ntext = plines[li].text;
+                directive_hash(ntext, in_block); // keep block-comment state in sync
+                logical += '\n';
+                more = split_continuation(ntext, logical_part);
+                logical += logical_part;
+            }
+
+            handle_directive(logical, line, hash + 1, active, conds);
+
+            // Keep original physical line numbers of subsequent code.
+            for (size_t k = 0; k < consumed; ++k)
+                push(stage, '\n', {file_id, line + (int)k, 1, 1}, nullptr);
+
+            last_line = (int)(line + consumed - 1);
+            continue;
         }
-        else if (active)
+
+        if (active)
         {
-            for (size_t k = 0; k < raw.size(); ++k)
-                push(stage, raw[k], {file, line, (int)k + 1, 1}, nullptr);
+            for (size_t k = 0; k < text.size(); ++k)
+                push(stage, text[k], {file_id, line, (int)k + 1, 1}, nullptr);
+            if (has_nl) push(stage, '\n', {file_id, line, (int)text.size() + 1, 1}, nullptr);
+
+            if (follow_uses)
+            {
+                const auto uses = line_file_uses(text, base_dir, exe_dir);
+                for (const auto& canon : uses)
+                {
+                    if (visited_modules.contains(canon)) continue;
+                    visited_modules.insert(canon);
+                    imports_to_load.push_back(canon);
+                }
+            }
         }
         else if (has_nl)
         {
-            push(stage, '\n', {file, line, 1, 1}, nullptr);
+            push(stage, '\n', {file_id, line, 1, 1}, nullptr);
         }
 
         last_line = line;
-        if (!has_nl) break;
-        pos = end;
-        ++line;
+
+        if (!imports_to_load.empty())
+        {
+            flush_stage();
+            for (const auto& canon : imports_to_load)
+            {
+                namespace fs = std::filesystem;
+                const fs::path mpath(canon);
+                std::ifstream stream(mpath);
+                std::stringstream buffer;
+                buffer << stream.rdbuf();
+                const std::string mtext = buffer.str();
+                const int mfid = add_source(canon, mtext);
+
+                PPSource mout = run_file(mtext, mfid, mpath.parent_path(), true);
+                module_cache[canon] = {mout, mfid};
+            }
+            imports_to_load.clear();
+            file = file_id;
+        }
     }
+
+    flush_stage();
+    file = file_id;
 
     if (!conds.empty())
         fail(last_line, 1, "Unterminated conditional directive (missing #endif)");
 
-    return expand(stage, {}, 0, nullptr);
+    return result;
 }
 
 PPSource Preprocessor::substitute(const Macro& m, const std::vector<PPSource>& args,

@@ -161,6 +161,7 @@ private:
     bool match(token_type type);
 
     Token consume(token_type type);
+    std::string consume_name();
 
     void load_stdlib_manifest(const std::filesystem::path &path);
 
