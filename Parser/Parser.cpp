@@ -2563,6 +2563,162 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
             continue;
         }
 
+        if (head == "struct")
+        {
+            std::string name;
+            iss >> name;
+            if (name.empty())
+                throw std::runtime_error("Manifest: struct has no name");
+            name = qualify_manifest_name(name);
+            if (class_names.contains(name) || interface_names.contains(name) || enum_names.contains(name) || is_lib_type(name) || struct_names.contains(name))
+                throw std::runtime_error("Manifest: type " + name + " already exists");
+            struct_names.insert(name);
+            continue;
+        }
+
+        if (head == "enum")
+        {
+            std::string name;
+            iss >> name;
+            if (name.empty())
+                throw std::runtime_error("Manifest: enum has no name");
+            name = qualify_manifest_name(name);
+            if (enum_names.contains(name) || class_names.contains(name) || interface_names.contains(name) || is_lib_type(name))
+                throw std::runtime_error("Manifest: type " + name + " already exists");
+
+            EnumInfo info;
+            long long next = 0;
+            std::string tok;
+            while (iss >> tok)
+            {
+                if (!tok.empty() && tok.back() == ',') tok.pop_back();
+                if (tok.empty()) continue;
+                std::string member = tok;
+                std::string val;
+                if (auto eq = tok.find('='); eq != std::string::npos)
+                {
+                    member = tok.substr(0, eq);
+                    val = tok.substr(eq + 1);
+                }
+                if (member.empty())
+                    throw std::runtime_error("Manifest: bad enum member in " + name);
+                if (info.index_of(member) >= 0)
+                    throw std::runtime_error("Manifest: duplicate enum member '" + member + "' in " + name);
+                if (!val.empty())
+                {
+                    bool neg = false;
+                    size_t vi = 0;
+                    if (val[0] == '-') { neg = true; vi = 1; }
+                    if (vi >= val.size())
+                        throw std::runtime_error("Manifest: bad enum value for " + name + "::" + member);
+                    next = std::stoll(val.substr(vi), nullptr, 0);
+                    if (neg) next = -next;
+                }
+                if (next < INT32_MIN || next > INT32_MAX)
+                    throw std::runtime_error("Manifest: enum value of '" + member + "' does not fit into int");
+                info.names.push_back(member);
+                info.values.push_back(next);
+                ++next;
+            }
+            if (info.names.empty())
+                throw std::runtime_error("Manifest: enum '" + name + "' must have at least one member");
+
+            enum_names.insert(name);
+            enum_table[name] = std::move(info);
+            continue;
+        }
+
+        if (head == "interface")
+        {
+            std::string name;
+            iss >> name;
+            if (name.empty())
+                throw std::runtime_error("Manifest: interface has no name");
+            name = qualify_manifest_name(name);
+            if (interface_names.contains(name) || class_names.contains(name) || is_lib_type(name))
+                throw std::runtime_error("Manifest: type " + name + " already exists");
+
+            std::vector<std::string> bases;
+            std::string tok;
+            if (iss >> tok)
+            {
+                if (tok == ":")
+                {
+                    std::string b;
+                    while (iss >> b)
+                    {
+                        if (!b.empty() && b.back() == ',') b.pop_back();
+                        if (b.empty()) continue;
+                        b = qualify_manifest_name(b);
+                        bases.push_back(b);
+                    }
+                }
+                else
+                {
+                    throw std::runtime_error("Manifest: unexpected '" + tok + "' in interface " + name);
+                }
+            }
+
+            interface_names.insert(name);
+            interface_bases[name] = bases;
+            continue;
+        }
+
+        if (head == "imethod")
+        {
+            std::string fab_name, ret, colon, arg;
+            iss >> fab_name >> ret >> colon;
+            if (fab_name.empty() || ret.empty() || colon != ":")
+                throw std::runtime_error("Manifest: bad imethod line (expected: imethod Iface.method ret : args...)");
+
+            fab_name = qualify_manifest_name(fab_name);
+            auto dot = fab_name.find('.');
+            if (dot == std::string::npos)
+                throw std::runtime_error("Manifest: imethod '" + fab_name + "' must be Interface.method");
+
+            std::string owner = fab_name.substr(0, dot);
+            std::string mname = fab_name.substr(dot + 1);
+            std::string qowner = resolve_interface(owner);
+            if (qowner.empty()) qowner = qualify_manifest_name(owner);
+            if (!is_interface(qowner))
+                throw std::runtime_error("Manifest: imethod owner '" + owner + "' is not an interface");
+
+            auto qualify_manifest_type = [&](const std::string& t) -> std::string {
+                if (t.empty() || t.find("::") != std::string::npos) return t;
+                std::string cand = qualify_manifest_name(t);
+                if (is_lib_type(cand) || is_interface(cand) || is_enum(cand) || is_struct(cand)) return cand;
+                if (is_lib_type(t) || is_interface(t) || is_enum(t) || is_struct(t)) return t;
+                for (const auto& [k, v] : lib_types)
+                {
+                    auto p = k.rfind("::");
+                    if (p != std::string::npos && k.substr(p + 2) == t) return k;
+                }
+                return t;
+            };
+
+            std::vector<std::string> args;
+            while (iss >> arg)
+            {
+                if (!arg.empty() && arg.back() == ',') arg.pop_back();
+                arg = qualify_manifest_type(arg);
+                if (!arg.empty()) args.push_back(arg);
+            }
+            ret = qualify_manifest_type(ret);
+            interface_method_sigs[qowner].push_back({mname, ret, args});
+            continue;
+        }
+
+        if (head == "define")
+        {
+            std::string rest;
+            std::getline(iss, rest);
+            if (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+            if (rest.empty())
+                throw std::runtime_error("Manifest: define has no name");
+            if (pp) pp->add_define(rest);
+            continue;
+        }
+
         iss.clear();
         iss.seekg(0);
 
