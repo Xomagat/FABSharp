@@ -1,0 +1,9 @@
+define main() -> int
+{
+    write "Enter symbol: ";
+    input_in char s;
+
+    writeln cast<int>(s);
+
+    return 0;
+}

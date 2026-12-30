@@ -1,0 +1,12 @@
+use date;
+use system;
+
+define main() -> int
+{
+    while (true)
+    {
+        system("cls");
+        write time_now().to_str();
+        sleep_ms(500);
+    }
+}

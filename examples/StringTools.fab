@@ -1,0 +1,28 @@
+// Методы строк и строки-шаблоны
+
+define main() -> int
+{
+    string s = "  Привет, FAB#!  ";
+
+    writeln $"trim: [{s.trim()}]";
+    writeln $"верхний: {s.trim().to_upper()}";
+    writeln $"нижний: {s.trim().to_lower()}";
+    writeln $"длина: {s.trim().length()}, первый: {s.trim().first()}, последний: {s.trim().last()}";
+    string clean = s.trim();
+    string replaced = s.replace("FAB#", "мир").trim();
+    writeln $"замена: {replaced}";
+    writeln $"подстрока: {clean.substr(0, 6)}";
+    string expected = "Привет, FAB#!";
+    string prefix = "Привет";
+    string bang = "!";
+    writeln $"сравнение: {clean.compare(expected)}";
+    writeln $"начинается: {clean.start_with(prefix)}, заканчивается: {clean.ends_with(bang)}";
+    writeln $"выравнивание: [{clean.pad_left(20, '*')}]";
+
+    string ab = "ab";
+    string alphabet = "abcdef";
+    string digits = "123";
+    writeln $"повтор: {ab.repeat(4)}, разворот: {alphabet.reverse()}";
+    writeln $"число из строки: {digits.to_int() + 7}";
+    return 0;
+}

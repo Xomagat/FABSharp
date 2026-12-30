@@ -1,0 +1,10 @@
+use console;
+
+define main() -> int
+{
+    string str = console.read_line();
+
+    writeln str.split(" ").length();
+
+    return 0;
+}

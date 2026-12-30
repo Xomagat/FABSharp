@@ -1,0 +1,29 @@
+// Словарь: вставка, доступ, ключи/значения, слияние и удаление
+
+define main() -> int
+{
+    dict<string, int> a = {"Аня": 20, "Боря": 31};
+    a.set("Вика", 25);
+    a["Дима"] = 40;
+
+    string anya = "Аня";
+    string missing = "Нет";
+    string borya = "Боря";
+    writeln $"всего: {a.length()}, Аня: {a.get(anya)}, unknown: {a.get_or(missing, -1)}";
+    writeln $"есть Боря: {a.contains(borya)}, есть возраст 25: {a.contains_value(25)}";
+    writeln $"ключ 0: {a.key_at(0)}, значение 0: {a.value_at(0)}";
+
+    dict<string, int> b = {"Галя": 22, "Аня": 21};
+    a.merge(b);
+    writeln $"после слияния: {a.length()}, Аня: {a.get(anya)}";
+
+    string dima = "Дима";
+    int removed = a.pop(dima);
+    writeln $"удалено: {removed}, осталось: {a.length()}";
+
+    list<string> keys = a.keys();
+    keys.sort();
+    for (string k in keys)
+        writeln $"{k} -> {a.get(k)}";
+    return 0;
+}

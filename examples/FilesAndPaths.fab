@@ -1,0 +1,30 @@
+// Временный файл, чтение/запись и операции с путями
+
+use io;
+use path;
+
+define main() -> int
+{
+    tempdir tmp = tempdir_new("fab_example_");
+    string p = tmp.join("notes.txt");
+
+    writeln $"временная папка: {tmp.path()}";
+    string content = "строка 1\nстрока 2\nстрока 3";
+    writeln $"записано: {file_write(p, content)}";
+    writeln $"существует: {file_exists(p)}, размер: {file_size(p)} байт";
+
+    list<string> lines = file_lines(p);
+    for (int i = 0; i < lines.length(); i++)
+        writeln $"строка {i + 1}: {lines[i].trim()}";
+
+    writeln $"имя: {path_basename(p)}, расширение: {path_extension(p)}";
+    writeln $"папка: {path_dirname(p)}, абсолютный: {path_is_absolute(p)}";
+
+    fileinfo info = file_stat(p);
+    writeln $"файл: {info.is_file()}, каталог: {info.is_dir()}";
+
+    delete info;
+    // tempdir удалит файлы при освобождении объекта
+    delete tmp;
+    return 0;
+}

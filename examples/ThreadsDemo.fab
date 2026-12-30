@@ -1,0 +1,34 @@
+// Потоки: spawn / await и защита общего счётчика мьютексом
+
+use thread;
+
+int total = 0;
+
+define sum_range(mutex m, int from, int to) -> int
+{
+    int local = 0;
+    for (int i = from; i <= to; i++)
+        local += i;
+
+    m.lock();
+    total += local;
+    m.unlock();
+    return local;
+}
+
+define main() -> int
+{
+    mutex m = mutex_new();
+
+    thread a = spawn(sum_range, m, 1, 1000);
+    thread b = spawn(sum_range, m, 1001, 2000);
+
+    int sa = await a;
+    int sb = await b;
+
+    writeln $"поток A: {sa}, поток B: {sb}, сумма: {total}";
+    delete a;
+    delete b;
+    delete m;
+    return 0;
+}

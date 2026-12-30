@@ -1,0 +1,72 @@
+// Классические алгоритмы: бинарный поиск, НОД, быстрая сортировка, последовательность Коллатца
+
+define binary_search(list<int> a, int target) -> int
+{
+    int lo = 0;
+    int hi = a.length() - 1;
+    while (lo <= hi)
+    {
+        int mid = (lo + hi) / 2;
+        if a[mid] == target { return mid; }
+        if a[mid] < target  { lo = mid + 1; }
+        else                { hi = mid - 1; }
+    }
+    return -1;
+}
+
+define gcd(int a, int b) -> int
+{
+    while (b != 0)
+    {
+        int t = a % b;
+        a = b;
+        b = t;
+    }
+    return a < 0 ? -a : a;
+}
+
+define quicksort(list<int> a, int lo, int hi)
+{
+    if lo >= hi { return; }
+
+    int pivot = a[(lo + hi) / 2];
+    int i = lo;
+    int j = hi;
+    while (i <= j)
+    {
+        while (a[i] < pivot) { i++; }
+        while (a[j] > pivot) { j--; }
+        if i <= j
+        {
+            a.swap(i, j);
+            i++;
+            j--;
+        }
+    }
+    if lo < j  { quicksort(a, lo, j); }
+    if i < hi  { quicksort(a, i, hi); }
+}
+
+define collatz_steps(int n) -> int
+{
+    int steps = 0;
+    while (n != 1)
+    {
+        n = n % 2 == 0 ? n / 2 : 3 * n + 1;
+        steps++;
+    }
+    return steps;
+}
+
+define main() -> int
+{
+    list<int> data = [9, 3, 7, 1, 8, 2, 5, 4, 6];
+    writeln $"НОД(48, 18) = {gcd(48, 18)}";
+    writeln $"Шагов Коллатца для 27: {collatz_steps(27)}";
+
+    quicksort(data, 0, data.length() - 1);
+    write "Отсортировано: ";
+    writeln data;
+    writeln $"Позиция 7: {binary_search(data, 7)}, позиция 99: {binary_search(data, 99)}";
+    return 0;
+}

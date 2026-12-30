@@ -1,0 +1,66 @@
+// Классы, наследование, виртуальные методы, конструктор и деструктор
+
+use math;
+
+abstract class Shape
+{
+public:
+    string name;
+
+    Shape(string n)
+    {
+        this.name = n;
+    }
+
+    abstract define area() -> double;
+
+    define describe()
+    {
+        writeln $"{this.name}: площадь = {this.area()}";
+    }
+}
+
+class Rectangle : Shape
+{
+public:
+    double w;
+    double h;
+
+    Rectangle(string n, double width, double height) : Shape(n)
+    {
+        this.w = width;
+        this.h = height;
+    }
+
+    override define area() -> double
+    {
+        return this.w * this.h;
+    }
+}
+
+class Circle : Shape
+{
+public:
+    double r;
+
+    Circle(string n, double radius) : Shape(n)
+    {
+        this.r = radius;
+    }
+
+    override define area() -> double
+    {
+        return PI * this.r * this.r;
+    }
+}
+
+define main() -> int
+{
+    list<Shape> shapes;
+    shapes.addend(new Rectangle("Прямоугольник", 3, 4));
+    shapes.addend(new Circle("Круг", 2));
+
+    for (Shape s in shapes)
+        s.describe();
+    return 0;
+}

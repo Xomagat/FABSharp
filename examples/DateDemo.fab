@@ -1,0 +1,25 @@
+// Даты и время из библиотеки date
+
+use date;
+
+define main() -> int
+{
+    date d = date_new(2026, 12, 30);
+    writeln $"дата: {d.to_str()} ({d.weekday_name()})";
+    writeln $"високосный: {d.is_leap()}, день года: {d.day_of_year()}, дней в месяце: {d.days_in_month()}";
+
+    date other = date_parse("2027-01-10");
+    writeln $"разница дней: {d.diff_days(other)}";
+    string fmt = "%d.%m.%Y";
+    writeln $"до 10 января: {d.is_before(other)}, формат: {other.format(fmt)}";
+
+    date copy = d.copy();
+    copy.add_days(45);
+    writeln $"d + 45 дней = {copy.to_str()}";
+
+    writeln $"сейчас: {year_now}-{month_now}-{day_now} {time_now().to_str()}";
+    delete d;
+    delete other;
+    delete copy;
+    return 0;
+}

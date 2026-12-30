@@ -1,0 +1,42 @@
+// throw, типизированный catch, catch-all и finally
+
+define parse_age(string s) -> int
+{
+    int n = s.to_int();
+    if n < 0   { throw "возраст не может быть отрицательным"; }
+    if n > 150 { throw 999; }
+    return n;
+}
+
+define check(string s)
+{
+    try
+    {
+        int age = parse_age(s);
+        writeln $"возраст: {age}";
+    }
+    catch (string e)
+    {
+        writeln $"строковая ошибка: {e}";
+    }
+    catch (int code)
+    {
+        writeln $"числовой код ошибки: {code}";
+    }
+    catch (e)
+    {
+        writeln $"другое: {e}";
+    }
+    finally
+    {
+        writeln "проверка завершена";
+    }
+}
+
+define main() -> int
+{
+    check("25");
+    check("-3");
+    check("200");
+    return 0;
+}

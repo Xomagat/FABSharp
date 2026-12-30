@@ -1,0 +1,16 @@
+define main() -> int
+{
+    int a = 10;
+    list<string> p;
+
+    for (int i = 1; i < a; i += 2)
+        p.addend('*'.repeat(i));
+
+    int max_count = p.last().length();
+
+    for (auto str in p)
+    {
+        int n = (max_count - str.length()) / 2;
+        writeln(' '.repeat(n) + str);
+    }
+}

@@ -1,0 +1,38 @@
+// Пространства имён, перегрузка, значения по умолчанию и именованные аргументы
+
+namespace geo::util
+{
+    const double PI_APPROX = 3.14159;
+
+    define area(int w, int h) -> int
+    {
+        return w * h;
+    }
+
+    define area(double r) -> double
+    {
+        return PI_APPROX * r * r;
+    }
+
+    define box(int w, int h = 1, string label = "box")
+    {
+        writeln $"{label}: {w}x{h}";
+    }
+}
+
+define main() -> int
+{
+    writeln $"прямоугольник: {geo::util::area(3, 4)}, круг: {geo::util::area(2.0)}";
+    geo::util::box(5);
+    geo::util::box(5, label = "широкий");
+    geo::util::box(h = 3, w = 2, label = "высокий");
+
+    use namespace geo::util;
+    writeln $"без приставки: {area(10, 2)}";
+
+    int x = 7;
+    string big = "больше";
+    string small = "меньше";
+    writeln $"тернарный оператор: {x > 5 ? big : small}";
+    return 0;
+}

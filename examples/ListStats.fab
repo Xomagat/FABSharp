@@ -1,0 +1,31 @@
+// Сортировка, статистика и срезы списка
+
+define main() -> int
+{
+    list<int> nums = [42, 7, 19, 3, 19, 88, 1];
+
+    write "Исходный: ";
+    writeln nums;
+    writeln $"min={nums.min()}, max={nums.max()}, sum={nums.sum()}";
+
+    list<int> sorted = nums.copy();
+    string sep = " ";
+    sorted.sort();
+    writeln $"По возрастанию: {sorted.join(sep)}";
+
+    sorted.sort_desc();
+    writeln $"По убыванию: {sorted.join(sep)}";
+
+    writeln $"19 встречается {nums.count(19)} раз(а), первая позиция: {nums.index_of(19)}";
+    write "Срез [1..4]: ";
+    writeln nums.slice(1, 3);
+
+    sorted.reverse();
+    write "Развернутый: ";
+    writeln sorted;
+
+    sorted.remove(19);
+    write "Без первого 19: ";
+    writeln sorted;
+    return 0;
+}

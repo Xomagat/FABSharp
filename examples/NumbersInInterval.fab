@@ -1,0 +1,16 @@
+// number of even numbers in an interval
+
+define main() -> int
+{
+    input_in int a;
+    input_in int b;
+
+    int answer = 0;
+
+    for (; a <= b; a++)
+        if a % 2 == 0
+            answer += 1;
+
+    writeln answer;
+    return 0;
+}

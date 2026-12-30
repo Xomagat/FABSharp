@@ -1,0 +1,19 @@
+// Частотный словарь слов в строке
+
+define main() -> int
+{
+    string text = "яблоко груша яблоко слива груша яблоко";
+
+    dict<string, int> freq;
+    for (string word in text.split(" "))
+        freq.set(word, freq.get_or(word, 0) + 1);
+
+    writeln $"Разных слов: {freq.length()}";
+    list<string> keys = freq.keys();
+    keys.sort();
+
+    for (string k in keys)
+        writeln $"{k.pad_right(10, '.')} : {freq.get(k)}";
+
+    return 0;
+}

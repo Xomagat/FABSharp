@@ -1,0 +1,30 @@
+// Построение больших строк через strbuf без многократных конкатенаций
+
+use strbuf;
+
+define main() -> int
+{
+    strbuf sb = sb_with_capacity(256);
+    sb.addend("Таблица умножения на ");
+    sb.addend(7);
+    sb.addend_line(":");
+
+    for (int i = 1; i <= 5; i++)
+    {
+        sb.addend("7 * ");
+        sb.addend(i);
+        sb.addend(" = ");
+        sb.addend(7 * i);
+        sb.addend_line("");
+    }
+
+    sb.print();
+    writeln $"длина: {sb.length()}, ёмкость: {sb.capacity()}";
+    string needle = "21";
+    string from = "7 * ";
+    string to = "7 x ";
+    writeln $"содержит '21': {sb.contains(needle)}, замен: {sb.replace(from, to)}";
+
+    delete sb;
+    return 0;
+}

@@ -1,0 +1,24 @@
+// Системы счисления, Base64, римские числа из convert
+
+use convert;
+
+define main() -> int
+{
+    hex h = hex(255);
+    oct o = h.to_oct();
+    bin b = h.to_bin();
+
+    writeln $"255: hex={h}, oct={o}, bin={b}";
+    writeln $"format: {h.format(6, true, true)}, dec={h.to_dec()}, битов={h.bit_length()}";
+    string ff = "FF";
+    writeln $"из строки: {convert.to_int(ff, 16)}, проверка: {convert.is_hex(ff)}";
+
+    string encoded = convert.to_base64("Привет, FAB#!");
+    writeln $"base64: {encoded}";
+    writeln $"обратно: {convert.from_base64(encoded)}";
+
+    string roman = "MMXXVI";
+    writeln $"римское: {convert.to_roman(2026)} = {convert.from_roman(roman)}";
+    writeln $"размер: {convert.size_str(1536)}";
+    return 0;
+}

@@ -1,0 +1,24 @@
+// Разбор, сборка и красивую печать JSON
+
+use json;
+
+define main() -> int
+{
+    string raw = "{\"name\": \"FAB#\", \"version\": 6, \"fast\": true, \"tags\": [\"llvm\", \"cpp\"]}";
+    writeln $"корректный JSON: {json_valid(raw)}";
+
+    json doc = json_parse(raw);
+    string key_name = "name";
+    string key_ver = "version";
+    string path_tag = "tags[0]";
+    writeln $"тип: {doc.type()}, имя: {doc.get_str(key_name)}, версия: {doc.get_int(key_ver)}";
+    writeln $"тег 0: {doc.path(path_tag).as_str()}";
+
+    doc.set("year", 2026);
+    doc.get("tags").addend("compiler");
+    writeln doc.pretty(2);
+
+    writeln $"копия равна: {doc.equals(doc.copy())}";
+    delete doc;
+    return 0;
+}

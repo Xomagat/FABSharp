@@ -1,0 +1,18 @@
+// Перечисления enum: значения, печать и приведение через cast
+
+enum Color { Red, Green = 5, Blue }
+enum Status { Ok, Warning = 10, Error }
+
+define main() -> int
+{
+    Color c = Color.Green;
+    writeln $"цвет: {c}, значение: {cast<int>(c)}, строка: {c.to_str()}";
+    writeln $"Green == 5: {Color.Green == 5}, тип: {type(c)}";
+
+    Color c2 = cast<Color>(6);
+    writeln $"из числа: {c2}, сравнение: {c2 == Color.Blue}, неизвестное: {cast<Color>(42)}";
+
+    Status st = Status.Error;
+    writeln $"статус: {st}, код: {cast<int>(st)}";
+    return 0;
+}

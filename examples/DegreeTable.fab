@@ -1,0 +1,17 @@
+use console;
+
+define main() -> int
+{
+    set_encoding("utf-8");
+
+    for (int i = 1; i < 10; i++)
+    {
+        for (int j = 0; j < 10; j++)
+        {
+            int a = cast<int>(i.to_str() + j.to_str());
+
+            write $"{a}² = {a * a}\t";
+        }
+        writeln;
+    }
+}

@@ -1,0 +1,41 @@
+class Bank
+{
+public:
+        string name;
+        int money;
+        double rate;
+        int time;
+    
+    define Rate() -> int
+    {
+        double s = money;
+
+        for (int i = 1; i <= time; i++)
+        {
+            s *= (1 + rate / 100);
+        }
+
+        return s;
+    }
+
+    define info() -> void
+    {
+        writeln $"Name:  {name}";
+        writeln $"Money:  {money}";
+        writeln $"Rate: {rate}";
+        writeln $"Time: {time}";
+        writeln $"Money whit rate: {Rate()}";
+    }
+}
+
+define main() -> int
+{
+    Bank bank;
+
+    bank.name = "Jonn";
+    bank.money = 10000;
+    bank.rate = 15;
+    bank.time = 10;
+
+    bank.info();
+}

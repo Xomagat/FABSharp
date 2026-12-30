@@ -1,0 +1,20 @@
+// Битовые операции из библиотеки bits
+
+use bits;
+
+define main() -> int
+{
+    int a = 0b1100;
+    int b = 0b1010;
+
+    writeln $"a = {bin_str(a, 8)}, b = {bin_str(b, 8)}";
+    writeln $"a & b = {bin_str(band(a, b), 8)}";
+    writeln $"a | b = {bin_str(bor(a, b), 8)}";
+    writeln $"a ^ b = {bin_str(bxor(a, b), 8)}";
+    writeln $"a << 2 = {bin_str(shl(a, 2), 8)}, a >> 1 = {bin_str(shr(a, 1), 8)}";
+    writeln $"rotl(a, 2) = {bin_str(rotl(a, 2), 8)}";
+    writeln $"popcount(0xF0) = {popcount(0xF0)}, bit_length(255) = {bit_length(255)}";
+    writeln $"hex_str(48879) = {hex_str(48879, 4)}, parity(7) = {parity(7)}";
+    writeln $"bit_get(0b1010, 1) = {bit_get(0b1010, 1)}, bit_set(0b1000, 0) = {bin_str(bit_set(0b1000, 0), 4)}";
+    return 0;
+}

@@ -1,0 +1,16 @@
+// Функции из библиотеки math
+
+use math;
+
+define main() -> int
+{
+    writeln $"PI = {PI}, E = {E}, SQRT2 = {SQRT2}";
+    writeln $"2^10 = {pow(2, 10)}, sqrt(144) = {sqrt(144)}";
+    writeln $"НОД(36, 24) = {gcd(36, 24)}, НОК(12, 18) = {lcm(12, 18)}";
+    writeln $"factorial(10) = {factorial(10)}";
+    writeln $"is_prime(97) = {is_prime(97)}, is_prime(100) = {is_prime(100)}";
+    writeln $"sin(PI/2) = {round(sin(PI / 2))}, cos(PI) = {round(cos(PI))}";
+    writeln $"clamp(15, 0, 10) = {clamp(15, 0, 10)}, lerp(0.0, 10.0, 0.25) = {lerp(0.0, 10.0, 0.25)}";
+    writeln $"floor(2.9) = {floor(2.9)}, ceil(2.1) = {ceil(2.1)}, log10(1000) = {log10(1000.0)}";
+    return 0;
+}
