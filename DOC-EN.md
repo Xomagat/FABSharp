@@ -76,7 +76,7 @@ fab [options] file.fab
 | `-h`, `--help` | shows help |
 | `-v`, `--version` | shows the version |
 | `-o <file>` | output file name |
-| `-O0` `-O1` `-O2` `-O3` | optimization level (default is `-O2`) |
+| `-O0` `-O1` `-O2` `-O3` | optimization level (default is `-O0`) |
 | `-Os`, `-Oz` | optimize for size |
 | `-c` | compile to an object file only, without linking |
 | `-S` | save assembly (`.s`) |
