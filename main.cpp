@@ -278,7 +278,7 @@ int main(int argc, char** argv)
         std::vector<std::string> builtin_defines = o.defines;
         builtin_defines.insert(builtin_defines.begin(), {"__FAB__=1", "__FAB_VERSION__=\"" VERSION "\""});
         Preprocessor pp(fid, builtin_defines, o.undefines);
-        PPSource src = pp.process(input, fid);
+        PPSource src = pp.process_root(input, fid, in_path, get_executable_dir());
 
         auto tokens = Lexer(src.text, fid).tokenize();
         pp.remap(tokens, src);

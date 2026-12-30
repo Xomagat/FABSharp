@@ -961,6 +961,9 @@ PPSource Preprocessor::run_file(const std::string& src, int file_id,
                 logical += logical_part;
             }
 
+            // Expand code seen so far with the macro state before this directive,
+            // so subsequent #define/#undef/#if apply strictly in source order.
+            flush_stage();
             handle_directive(logical, line, hash + 1, active, conds);
 
             // Keep original physical line numbers of subsequent code.

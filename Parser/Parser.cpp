@@ -2878,14 +2878,21 @@ std::vector<std::unique_ptr<Statement>> Parser::load_fab_module(const std::files
 
     loaded_fab_modules.insert(canonical);
 
-    std::ifstream file(path);
-    std::stringstream buffer;
-    buffer << file.rdbuf();
+    PPSource ps;
+    int fid = -1;
+    if (pp)
+    {
+        ps = pp->process_module(path, fid);
+    }
+    else
+    {
+        std::ifstream file(path);
+        std::stringstream buffer;
+        buffer << file.rdbuf();
+        ps.text = buffer.str();
+        fid = add_source(canonical, ps.text);
+    }
 
-    std::string text = buffer.str();
-    int fid = add_source(canonical, text);
-
-    PPSource ps = pp ? pp->process(text, fid) : PPSource{text, {}};
     auto tokens = Lexer(ps.text, fid).tokenize();
     if (pp) pp->remap(tokens, ps);
 

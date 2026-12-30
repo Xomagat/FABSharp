@@ -1,8 +1,5 @@
-#define VER 3
-#define MASK 0x0F
-#define PLUS(a, b) ((a) + (b))
+#define LIB 1
+use "lib.fab";
+#define LATER 1
 
-#if defined(VER) && !defined(NOPE) && VER == 3 && \
-    PLUS(VER, 1) * 2 == 8 && (MASK & 3) == 3
-define enabled() -> int { return 1; }
-#endif
+writeln LIB;
