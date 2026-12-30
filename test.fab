@@ -1,20 +1,8 @@
-#define ADD(a, b) \
-    int _r = (a) + (b); \
-    writeln _r;
+#define VER 3
+#define MASK 0x0F
+#define PLUS(a, b) ((a) + (b))
 
-#define ONE(x) writeln #x;
-#define LOG(fmt, ...) writeln fmt; writeln __VA_ARGS__;
-#define DECL(type, name) type name;
-
-define main() -> int
-{
-    ADD(1, 2)
-    ONE([1, 2, [3, 4]])
-    ONE({"a": 1, "b": 2})
-    ONE({1, 2, 3})
-    LOG("vals:", 10, 20, 30)
-    DECL(dict<string, int>, scores)
-    scores.set("x", 7);
-    writeln scores["x"];
-    return 0;
-}
+#if defined(VER) && !defined(NOPE) && VER == 3 && \
+    PLUS(VER, 1) * 2 == 8 && (MASK & 3) == 3
+define enabled() -> int { return 1; }
+#endif

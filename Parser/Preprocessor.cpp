@@ -370,6 +370,8 @@ namespace
         return hash;
     }
 
+    // C-like integer expression evaluator for #if/#elif. Macros are already
+    // expanded (except `defined` operands), so remaining identifiers are 0.
     long long eval_if(const std::string& s, int file, int line, int col,
                       const std::function<bool(const std::string&)>& defined)
     {
@@ -385,44 +387,148 @@ namespace
                 throw FabError(msg, {file, line, col + (int)i, 1});
             }
             void ws() { while (i < s.size() && isspace((unsigned char)s[i])) ++i; }
-            bool eat(char c)
+            bool at2(char a, char b)
             {
                 ws();
-                if (i < s.size() && s[i] == c) { ++i; return true; }
+                return i + 1 < s.size() && s[i] == a && s[i + 1] == b;
+            }
+            bool eat2(char a, char b)
+            {
+                if (!at2(a, b)) return false;
+                i += 2;
+                return true;
+            }
+            bool eat(char c, char not_next = 0)
+            {
+                ws();
+                if (i < s.size() && s[i] == c &&
+                    !(not_next && i + 1 < s.size() && s[i + 1] == not_next))
+                {
+                    ++i;
+                    return true;
+                }
                 return false;
             }
-            long long expr()
+
+            long long expr() { return lor(); }
+            long long lor()
             {
-                long long v = and_expr();
-                while (true)
+                long long v = land();
+                while (eat2('|', '|'))
                 {
-                    size_t save = i;
-                    if (!eat('|')) break;
-                    if (i >= s.size() || s[i] != '|') { i = save; break; }
-                    ++i;
-                    const long long r = and_expr();
+                    const long long r = land();
                     v = (v || r) ? 1 : 0;
                 }
                 return v;
             }
-            long long and_expr()
+            long long land()
+            {
+                long long v = bor();
+                while (eat2('&', '&'))
+                {
+                    const long long r = bor();
+                    v = (v && r) ? 1 : 0;
+                }
+                return v;
+            }
+            long long bor()
+            {
+                long long v = bxor();
+                while (eat('|', '|')) v |= bxor();
+                return v;
+            }
+            long long bxor()
+            {
+                long long v = band();
+                while (eat('^')) v ^= band();
+                return v;
+            }
+            long long band()
+            {
+                long long v = eq();
+                while (eat('&', '&')) v &= eq();
+                return v;
+            }
+            long long eq()
+            {
+                long long v = rel();
+                while (true)
+                {
+                    if (eat2('=', '='))      v = (v == rel()) ? 1 : 0;
+                    else if (eat2('!', '=')) v = (v != rel()) ? 1 : 0;
+                    else break;
+                }
+                return v;
+            }
+            long long rel()
+            {
+                long long v = shift();
+                while (true)
+                {
+                    if (eat2('<', '='))      v = (v <= shift()) ? 1 : 0;
+                    else if (eat2('>', '=')) v = (v >= shift()) ? 1 : 0;
+                    else if (eat('<', '<'))  v = (v <  shift()) ? 1 : 0;
+                    else if (eat('>', '>'))  v = (v >  shift()) ? 1 : 0;
+                    else break;
+                }
+                return v;
+            }
+            long long shift()
+            {
+                long long v = add();
+                while (true)
+                {
+                    if (eat2('<', '<'))
+                    {
+                        const long long n = add();
+                        if (n < 0 || n >= 63) bad("Bad shift count in #if expression");
+                        v <<= n;
+                    }
+                    else if (eat2('>', '>'))
+                    {
+                        const long long n = add();
+                        if (n < 0 || n >= 63) bad("Bad shift count in #if expression");
+                        v >>= n;
+                    }
+                    else break;
+                }
+                return v;
+            }
+            long long add()
+            {
+                long long v = mul();
+                while (true)
+                {
+                    if (eat('+')) v += mul();
+                    else if (eat('-')) v -= mul();
+                    else break;
+                }
+                return v;
+            }
+            long long mul()
             {
                 long long v = unary();
                 while (true)
                 {
-                    size_t save = i;
-                    if (!eat('&')) break;
-                    if (i >= s.size() || s[i] != '&') { i = save; break; }
-                    ++i;
-                    const long long r = unary();
-                    v = (v && r) ? 1 : 0;
+                    if (eat('*')) v *= unary();
+                    else if (eat('/') || eat('%'))
+                    {
+                        const bool div = s[i - 1] == '/';
+                        const long long r = unary();
+                        if (r == 0) bad("Division by zero in #if expression");
+                        v = div ? (v / r) : (v % r);
+                    }
+                    else break;
                 }
                 return v;
             }
             long long unary()
             {
                 ws();
-                if (i < s.size() && s[i] == '!') { ++i; return unary() ? 0 : 1; }
+                if (eat('!')) return unary() ? 0 : 1;
+                if (eat('~')) return ~unary();
+                if (eat('+')) return unary();
+                if (eat('-')) return -unary();
                 return primary();
             }
             long long primary()
@@ -449,7 +555,8 @@ namespace
                         if (paren && !eat(')')) bad("Expected ')' after 'defined(NAME)'");
                         return defined(name) ? 1 : 0;
                     }
-                    return defined(word) ? 1 : 0;
+                    if (word == "true") return 1;
+                    return 0;
                 }
                 if (isdigit((unsigned char)s[i]))
                 {
@@ -590,6 +697,54 @@ void Preprocessor::parse_define(const std::string& rest, int line, int col)
     macros[name] = std::move(m);
 }
 
+std::string Preprocessor::expand_condition(const std::string& expr, int line, int col) const
+{
+    PPSource out;
+    size_t seg = 0;
+    size_t i = 0;
+    auto flush = [&](size_t end) {
+        if (end <= seg) return;
+        PPSource part;
+        part.text = expr.substr(seg, end - seg);
+        part.origin.assign(part.text.size(), SrcLoc{file, line, col + (int)seg, 1});
+        append(out, expand(part, {}, 0, nullptr), nullptr);
+    };
+
+    while (i < expr.size())
+    {
+        if (ident_start(expr[i]))
+        {
+            size_t j = i;
+            std::string word;
+            read_ident(expr, j, word);
+            if (word == "defined")
+            {
+                flush(i);
+                size_t k = j;
+                while (k < expr.size() && isspace((unsigned char)expr[k])) ++k;
+                bool paren = false;
+                if (k < expr.size() && expr[k] == '(') { paren = true; ++k; }
+                while (k < expr.size() && isspace((unsigned char)expr[k])) ++k;
+                std::string name;
+                if (read_ident(expr, k, name) && paren)
+                {
+                    while (k < expr.size() && isspace((unsigned char)expr[k])) ++k;
+                    if (k < expr.size() && expr[k] == ')') ++k;
+                }
+                push_text(out, expr.substr(i, k - i), SrcLoc{file, line, col + (int)i, 1}, nullptr);
+                i = k;
+                seg = i;
+                continue;
+            }
+            i = j;
+            continue;
+        }
+        ++i;
+    }
+    flush(expr.size());
+    return out.text;
+}
+
 void Preprocessor::handle_directive(const std::string& dir, int line, int col, bool active,
                                     std::vector<IfFrame>& conds)
 {
@@ -628,7 +783,7 @@ void Preprocessor::handle_directive(const std::string& dir, int line, int col, b
         if (cmd == "if")
         {
             auto defined = [this](const std::string& n) { return is_defined(n); };
-            cond = eval_if(rest, file, line, rest_col, defined) != 0;
+            cond = eval_if(expand_condition(rest, line, rest_col), file, line, rest_col, defined) != 0;
         }
         else
         {
@@ -654,7 +809,7 @@ void Preprocessor::handle_directive(const std::string& dir, int line, int col, b
     {
         if (conds.empty()) fail(line, col, "#elif without #if");
         auto defined = [this](const std::string& n) { return is_defined(n); };
-        const bool cond = eval_if(rest, file, line, rest_col, defined) != 0;
+        const bool cond = eval_if(expand_condition(rest, line, rest_col), file, line, rest_col, defined) != 0;
         IfFrame& f = conds.back();
         f.active = f.parent_active && !f.taken && cond;
         f.taken = f.taken || f.active;
@@ -871,7 +1026,7 @@ PPSource Preprocessor::run_file(const std::string& src, int file_id,
 }
 
 PPSource Preprocessor::substitute(const Macro& m, const std::vector<PPSource>& args,
-                                  const SrcLoc& call) const
+                                  const std::vector<PPSource>& raw_args, const SrcLoc& call) const
 {
     PPSource out;
     auto idx_of = [&](const std::string& n) -> int {
@@ -905,7 +1060,7 @@ PPSource Preprocessor::substitute(const Macro& m, const std::vector<PPSource>& a
                 const int idx = idx_of(pname);
                 if (idx >= 0) // stringify: raw (unexpanded) argument
                 {
-                    push_text(out, quote_string(args[idx].text), call, nullptr);
+                    push_text(out, quote_string(raw_args[idx].text), call, nullptr);
                     i = t;
                     continue;
                 }
@@ -1026,7 +1181,38 @@ PPSource Preprocessor::expand(const PPSource& in, const std::unordered_set<std::
                 size_t b = idx;
                 while (b > 0 && ident_char(in.text[b - 1])) --b;
                 const std::string word = in.text.substr(b, idx - b);
-                return word == "list" || word == "dict" || word == "set";
+                if (word != "list" && word != "dict" && word != "set") return false;
+                // 'set' is also a valid variable name, so only treat '<' as a
+                // template opener when a matching '>' closes it in this call.
+                int depth = 0;
+                for (size_t q = idx + 1; q < n; ++q)
+                {
+                    const char c = in.text[q];
+                    if (c == '"' || c == '\'' || (c == '$' && q + 1 < n && in.text[q + 1] == '"'))
+                    {
+                        if (c == '$') ++q;
+                        const char quote = in.text[q++];
+                        while (q < n)
+                        {
+                            if (in.text[q] == '\\') { q += 2; continue; }
+                            if (in.text[q] == quote) break;
+                            ++q;
+                        }
+                        continue; // loop's ++q steps past the closing quote
+                    }
+                    if (c == '(' || c == '[' || c == '{' || c == '<') ++depth;
+                    else if (c == ')' || c == ']' || c == '}' || c == ';')
+                    {
+                        if (depth == 0) return false;
+                        --depth;
+                    }
+                    else if (c == '>')
+                    {
+                        if (depth == 0) return true;
+                        --depth;
+                    }
+                }
+                return false;
             };
 
             std::vector<PPSource> args;
@@ -1081,20 +1267,29 @@ PPSource Preprocessor::expand(const PPSource& in, const std::unordered_set<std::
                     bad(j, "Macro '" + name + "' expects at least " +
                                std::to_string(m.params.size()) + " argument(s), got " +
                                std::to_string(args.size()));
-                PPSource va;
-                for (size_t q = m.params.size(); q < args.size(); ++q)
-                {
-                    if (q > m.params.size()) push_text(va, ", ", here(j), nullptr);
-                    append(va, args[q], nullptr);
-                }
-                args.push_back(std::move(va));
             }
             else if (args.size() != m.params.size())
                 bad(j, "Macro '" + name + "' expects " + std::to_string(m.params.size()) +
                            " argument(s), got " + std::to_string(args.size()));
 
+            auto join_va = [&](const std::vector<PPSource>& v) -> PPSource {
+                PPSource va;
+                for (size_t q = m.params.size(); q < v.size(); ++q)
+                {
+                    if (q > m.params.size()) push_text(va, ", ", here(j), nullptr);
+                    append(va, v[q], nullptr);
+                }
+                return va;
+            };
+
+            std::vector<PPSource> raw_args = args;
+            if (m.variadic)
+            {
+                raw_args.push_back(join_va(raw_args));
+                args.push_back(join_va(args));
+            }
             for (auto& a : args) a = expand(a, disabled, depth + 1, nullptr);
-            const PPSource body = substitute(m, args, call);
+            const PPSource body = substitute(m, args, raw_args, call);
             append(out, expand(body, dis2, depth + 1, &call), force);
             i = p + 1;
             continue;

@@ -62,11 +62,13 @@ private:
     PPSource expand(const PPSource& in, const std::unordered_set<std::string>& disabled,
                     int depth, const SrcLoc* force) const;
     PPSource substitute(const Macro& m, const std::vector<PPSource>& args,
-                                  const SrcLoc& call) const;
+                        const std::vector<PPSource>& raw_args, const SrcLoc& call) const;
 
     void handle_directive(const std::string& dir, int line, int col, bool active,
                           std::vector<IfFrame>& conds);
     void parse_define(const std::string& rest, int line, int col);
+    // Expands macros in a #if/#elif expression, leaving `defined` operands alone.
+    std::string expand_condition(const std::string& expr, int line, int col) const;
 
     // Processes one file once, splitting it at active `use "..."` boundaries
     // (when follow_uses is true) and recursively expanding imported modules in
