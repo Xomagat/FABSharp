@@ -877,6 +877,7 @@ PPSource Preprocessor::substitute(const Macro& m, const std::vector<PPSource>& a
     auto idx_of = [&](const std::string& n) -> int {
         for (size_t k = 0; k < m.params.size(); ++k)
             if (m.params[k] == n) return (int)k;
+        if (m.variadic && n == m.va_name) return (int)m.params.size();
         return -1;
     };
 
@@ -1018,11 +1019,22 @@ PPSource Preprocessor::expand(const PPSource& in, const std::unordered_set<std::
                 continue;
             }
 
+            // Split arguments on top-level commas only. Brackets ([...] lists,
+            // {...} dicts/sets) and parentheses nest, as do generic type
+            // argument lists like dict<string, int> (the only generic types).
+            auto template_lt = [&](size_t idx) -> bool {
+                size_t b = idx;
+                while (b > 0 && ident_char(in.text[b - 1])) --b;
+                const std::string word = in.text.substr(b, idx - b);
+                return word == "list" || word == "dict" || word == "set";
+            };
+
             std::vector<PPSource> args;
             PPSource cur;
-            int par = 1;
+            std::vector<char> open{'('}; // the invocation's own '('
             size_t p = k + 1;
-            while (p < n && par > 0)
+            bool closed = false;
+            while (p < n)
             {
                 const char ch = in.text[p];
                 if (ch == '/' && p + 1 < n && (in.text[p + 1] == '/' || in.text[p + 1] == '*'))
@@ -1035,13 +1047,19 @@ PPSource Preprocessor::expand(const PPSource& in, const std::unordered_set<std::
                     copy_literal(in, p, cur, nullptr, file);
                     continue;
                 }
-                if (ch == '(') ++par;
-                else if (ch == ')')
+                if (ch == '(' || ch == '[' || ch == '{') open.push_back(ch);
+                else if (ch == '<' && template_lt(p)) open.push_back('<');
+                else if (ch == '>' && !open.empty() && open.back() == '<') open.pop_back();
+                else if (ch == ')' || ch == ']' || ch == '}')
                 {
-                    --par;
-                    if (par == 0) break;
+                    const char want = ch == ')' ? '(' : (ch == ']' ? '[' : '{');
+                    if (open.empty() || open.back() != want)
+                        bad(j, "Mismatched '" + std::string(1, ch) +
+                                   "' in invocation of macro '" + name + "'");
+                    open.pop_back();
+                    if (open.empty()) { closed = true; break; }
                 }
-                if (ch == ',' && par == 1)
+                if (ch == ',' && open.size() == 1)
                 {
                     trim_source(cur);
                     args.push_back(std::move(cur));
@@ -1052,12 +1070,26 @@ PPSource Preprocessor::expand(const PPSource& in, const std::unordered_set<std::
                 push(cur, ch, here(p), nullptr);
                 ++p;
             }
-            if (par != 0) bad(j, "Unclosed invocation of macro '" + name + "'");
+            if (!closed) bad(j, "Unclosed invocation of macro '" + name + "'");
 
             trim_source(cur);
             args.push_back(std::move(cur));
             if (m.params.empty() && args.size() == 1 && trim(args[0].text).empty()) args.clear();
-            if (args.size() != m.params.size())
+            if (m.variadic)
+            {
+                if (args.size() < m.params.size())
+                    bad(j, "Macro '" + name + "' expects at least " +
+                               std::to_string(m.params.size()) + " argument(s), got " +
+                               std::to_string(args.size()));
+                PPSource va;
+                for (size_t q = m.params.size(); q < args.size(); ++q)
+                {
+                    if (q > m.params.size()) push_text(va, ", ", here(j), nullptr);
+                    append(va, args[q], nullptr);
+                }
+                args.push_back(std::move(va));
+            }
+            else if (args.size() != m.params.size())
                 bad(j, "Macro '" + name + "' expects " + std::to_string(m.params.size()) +
                            " argument(s), got " + std::to_string(args.size()));
 
