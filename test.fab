@@ -1,4 +1,3 @@
-#define LIB 1
 use "lib.fab";
 #define LATER 1
 
