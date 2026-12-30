@@ -154,7 +154,7 @@ void info()
         << "  -h, --help        show this message\n"
         << "  -v, --version     show version\n"
         << "  -o <file>         output file name\n"
-        << "  -O0 -O1 -O2 -O3   optimization level (default -O2)\n"
+        << "  -O0 -O1 -O2 -O3   optimization level (default -O0)\n"
         << "  -Os, -Oz          optimize for size\n"
         << "  -c                compile only, do not link (.o)\n"
         << "  -S                emit assembly (.s)\n"
