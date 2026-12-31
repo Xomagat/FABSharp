@@ -139,7 +139,7 @@ struct CodegenContext
     std::unordered_map<std::string, ClassInfo> classes;
     std::unordered_map<std::string, InterfaceInfo> interfaces;
     std::unordered_map<std::string, NativeWrapInfo> native_wraps;
-    uint64_t next_iface_slot = 1024;
+    uint64_t next_iface_slot = 2;
     uint64_t next_type_id = 0;
     std::unordered_map<std::string, std::string> func_ret;
     std::string current_class;

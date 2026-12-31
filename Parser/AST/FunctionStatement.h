@@ -59,6 +59,7 @@ inline void emit_function_body(CodegenContext& ctx, llvm::Function* fn, const st
     }
 
     body.codegen(ctx);
+    release_temps(ctx, 0);
     raii_pop_scope(ctx);
 
     if (!ctx.builder.GetInsertBlock()->getTerminator())
@@ -177,6 +178,7 @@ public:
         auto save_ret       = context.current_ret;
         auto save_class     = context.current_class;
         auto save_volatile  = context.volatile_locals;
+        auto save_temps     = std::move(context.temps); context.temps.clear();
 
         context.variables.clear(); context.var_types.clear(); context.const_vars.clear();
         context.var_owned.clear(); context.scopes.clear(); context.try_collectors.clear();
@@ -250,6 +252,7 @@ public:
 
         context.volatile_locals = has_try;
         body->codegen(context);
+        release_temps(context, 0);
         raii_pop_scope(context);
 
         if (!context.builder.GetInsertBlock()->getTerminator())
@@ -269,6 +272,7 @@ public:
         context.try_collectors = std::move(save_cols);
         context.current_ret   = save_ret;
         context.current_class = save_class;
+        context.temps = std::move(save_temps);
         if (save_insert_block) context.builder.SetInsertPoint(save_insert_block);
         else                   context.builder.ClearInsertionPoint();
     }

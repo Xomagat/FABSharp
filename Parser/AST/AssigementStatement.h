@@ -102,6 +102,9 @@ inline bool is_class(const std::string& t) { return class_names.contains(strip_t
 
 inline bool is_rc_type(const std::string& t) { return (is_class(t) || is_interface(t)) && !is_struct(t); }
 
+inline void track_rc_temp(CodegenContext& ctx, llvm::Value* v, const std::string& type);
+inline void note_owned_rc(CodegenContext& ctx, llvm::Value* v, const std::string& type);
+
 inline void emit_rc_call(CodegenContext& ctx, const char* fn, llvm::Value* v)
 {
     if (llvm::isa<llvm::ConstantPointerNull>(v)) return;
@@ -145,6 +148,7 @@ inline std::string list_sym(const std::string& elem)
 }
 inline std::string dict_sym(const std::string& v)
 {
+    if (is_rc_type(v)) return "obj";
     if (is_class(v) || is_interface(v) || is_container(v) || is_lib_type(v)) return "ptr";
     return v;
 }
@@ -337,11 +341,33 @@ inline void emit_fail_if(CodegenContext& ctx, llvm::Value* cond, const std::stri
     b.CreateCondBr(cond, bad, ok, md.createBranchWeights(1, 2000));
 
     b.SetInsertPoint(bad);
-    auto putsFn = ctx.module.getOrInsertFunction("puts",
-        llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy()}, false));
+    std::string full = msg;
+    if (g_cur_loc.valid() && g_cur_loc.file >= 0 && g_cur_loc.file < (int)g_sources.size())
+        full += " (" + g_sources[g_cur_loc.file].path + ":" +
+                std::to_string(g_cur_loc.line) + ":" + std::to_string(g_cur_loc.col) + ")";
+    full += "\n";
+
+    llvm::Value* errStream = nullptr;
+#ifdef _WIN32
+    auto iobFn = ctx.module.getOrInsertFunction("__acrt_iob_func",
+        llvm::FunctionType::get(b.getPtrTy(), {b.getInt32Ty()}, false));
+    if (auto* f = llvm::dyn_cast<llvm::Function>(iobFn.getCallee())) f->setDoesNotThrow();
+    errStream = b.CreateCall(iobFn, {b.getInt32(2)});
+#else
+    auto* stderrGV = ctx.module.getOrInsertGlobal("stderr", b.getPtrTy());
+    errStream = b.CreateLoad(b.getPtrTy(), stderrGV);
+#endif
+    auto fputsFn = ctx.module.getOrInsertFunction("fputs",
+        llvm::FunctionType::get(b.getInt32Ty(), {b.getPtrTy(), b.getPtrTy()}, false));
+    if (auto* f = llvm::dyn_cast<llvm::Function>(fputsFn.getCallee())) f->setDoesNotThrow();
+    b.CreateCall(fputsFn, {b.CreateGlobalStringPtr(full), errStream});
     auto exitFn = ctx.module.getOrInsertFunction("exit",
         llvm::FunctionType::get(b.getVoidTy(), {b.getInt32Ty()}, false));
-    b.CreateCall(putsFn, {b.CreateGlobalStringPtr(msg)});
+    if (auto* f = llvm::dyn_cast<llvm::Function>(exitFn.getCallee()))
+    {
+        f->setDoesNotReturn();
+        f->addFnAttr(llvm::Attribute::Cold);
+    }
     auto* c = b.CreateCall(exitFn, {b.getInt32(1)});
     c->setDoesNotReturn();
     c->addFnAttr(llvm::Attribute::Cold);
@@ -379,7 +405,7 @@ inline llvm::Value* emit_virtual_call(CodegenContext& ctx, llvm::Value* self, co
     llvm::FunctionType* ft = mi.fty ? mi.fty : mi.fn->getFunctionType();
     llvm::Value* r = b.CreateCall(ft, fp, cargs);
     if (mi.ret != "void") ctx.value_types[r] = mi.ret;
-    if (is_rc_type(mi.ret)) ctx.owned_values.insert(r);
+    note_owned_rc(ctx, r, mi.ret);
     return r;
 }
 
@@ -555,7 +581,14 @@ inline llvm::Value* emit_struct_default(CodegenContext& ctx, const std::string& 
         else if (is_struct(f.type)) init = emit_struct_default(ctx, f.type);
         else if (f.type == "string") init = b.CreateGlobalStringPtr("");
 
-        if (init) v = b.CreateInsertValue(v, init, {(unsigned)i});
+        if (init)
+        {
+            if (is_rc_type(f.type))
+            {
+                if (!claim_fresh(ctx, init)) emit_retain(ctx, init);
+            }
+            v = b.CreateInsertValue(v, init, {(unsigned)i});
+        }
     }
     ctx.value_types[v] = name;
     return v;
@@ -760,6 +793,7 @@ inline llvm::Value* wrap_native_if_needed(CodegenContext& ctx, llvm::Value* v,
 
     ctx.value_types[w] = strip_type_const(target);
     ctx.owned_values.insert(w);
+    track_rc_temp(ctx, w, target);
     return w;
 }
 
@@ -1018,6 +1052,27 @@ inline void adopt_fresh(CodegenContext& ctx, llvm::Value* v, const std::string& 
     ctx.temp_flags[v] = own;
 }
 
+inline void track_rc_temp(CodegenContext& ctx, llvm::Value* v, const std::string& type)
+{
+    // Only RC class/interface objects get automatic temp ownership. Raw pointers
+    // (T*) are not claimed by VarDecl and must not be temp-tracked, or we'd
+    // double-release with the variable's own slot. Lib/container handles keep
+    // their explicit codegen-managed RAII paths.
+    if (!v || llvm::isa<llvm::Constant>(v) || !is_rc_type(type)) return;
+    ctx.owned_values.insert(v);
+    if (ctx.temp_flags.contains(v)) return;
+    auto* bb = ctx.builder.GetInsertBlock();
+    if (!bb || bb->getTerminator()) return;
+    adopt_fresh(ctx, v, type);
+}
+
+inline void note_owned_rc(CodegenContext& ctx, llvm::Value* v, const std::string& type)
+{
+    if (!v || !is_rc_type(type)) return;
+    ctx.owned_values.insert(v);
+    track_rc_temp(ctx, v, type);
+}
+
 inline void raii_cleanup_list(CodegenContext& ctx, const std::vector<ScopeVar>& vars,
                               llvm::Value* keep = nullptr)
 {
@@ -1148,6 +1203,10 @@ private:
             val = init_value(ctx, type, type_to_llvm(type, b));
 
         check_ptr_const_assign(ctx, val, real);
+        if (is_rc_type(real) && !llvm::isa<llvm::Constant>(val))
+        {
+            if (!claim_fresh(ctx, val)) emit_retain(ctx, val);
+        }
         llvm::Type* lt = type_to_llvm(real, b);
         auto* gv = new llvm::GlobalVariable(ctx.module, lt, false, llvm::GlobalValue::InternalLinkage, llvm::Constant::getNullValue(lt), qn);
 

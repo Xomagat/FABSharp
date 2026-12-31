@@ -1,4 +1,5 @@
 #include "Compile.h"
+#include "../Parser/PathUtils.h"
 
 #include <algorithm>
 #include <fstream>
@@ -41,6 +42,126 @@ static std::unordered_set<const Statement*> declare_classes(CodegenContext& ctx,
         if (auto* c = dynamic_cast<ClassDefineStatement*>(s.get()))
             if (by_name[c->get_name()] == c) go(c);
     return declared;
+}
+
+// Assign compact interface vtable slots right after the class-method slots
+// (no 1024 gap), then rebuild every class vtable with its new interface slots.
+static void compact_vtable_slots(CodegenContext& ctx)
+{
+    int class_limit = 2;
+    for (const auto& [name, ci] : ctx.classes)
+        if (!ci.is_struct)
+            for (const auto& [k, cm] : ci.methods)
+                if (cm.slot >= 0) class_limit = std::max(class_limit, cm.slot + 1);
+
+    std::vector<std::string> names;
+    for (const auto& [n, ii] : ctx.interfaces) names.push_back(n);
+    std::sort(names.begin(), names.end());
+
+    std::vector<std::string> order;
+    std::unordered_map<std::string, bool> done;
+    std::function<void(const std::string&)> visit = [&](const std::string& n)
+    {
+        if (done[n]) return;
+        done[n] = true;
+        auto it = ctx.interfaces.find(n);
+        if (it != ctx.interfaces.end())
+        {
+            auto bases = it->second.bases;
+            std::sort(bases.begin(), bases.end());
+            for (const auto& b : bases)
+                if (ctx.interfaces.contains(b)) visit(b);
+        }
+        order.push_back(n);
+    };
+    for (const auto& n : names) visit(n);
+
+    int cur = class_limit;
+    for (const auto& n : order)
+    {
+        auto& ii = ctx.interfaces.at(n);
+        ii.base_slot = cur;
+        for (const auto& base : ii.bases)
+        {
+            auto bit = ctx.interfaces.find(base);
+            if (bit == ctx.interfaces.end()) continue;
+            for (const auto& [bk, bmi] : bit->second.methods)
+            {
+                auto it = ii.methods.find(bk);
+                if (it != ii.methods.end()) it->second.slot = bmi.slot;
+            }
+        }
+        for (const auto& key : ii.own_keys)
+            ii.methods[key].slot = cur++;
+        if (!ii.own_keys.empty()) ii.base_slot = ii.methods[ii.own_keys[0]].slot;
+    }
+    ctx.next_iface_slot = (uint64_t)cur;
+
+    llvm::IRBuilder<> ib(ctx.context);
+    auto* ptrTy = ib.getPtrTy();
+    auto* i64Ty = ib.getInt64Ty();
+
+    for (auto& [name, ci] : ctx.classes)
+    {
+        if (ci.is_struct) continue;
+
+        std::unordered_map<int, llvm::Function*> ifill;
+        size_t max_slot = (size_t)std::max(1, class_limit - 1);
+
+        std::unordered_set<std::string> ifaces_seen;
+        std::vector<std::string> iface_stack = ci.interfaces;
+        while (!iface_stack.empty())
+        {
+            std::string iface = iface_stack.back();
+            iface_stack.pop_back();
+            if (!ifaces_seen.insert(iface).second) continue;
+
+            auto iit = ctx.interfaces.find(iface);
+            if (iit == ctx.interfaces.end()) continue;
+            for (const auto& b : iit->second.bases) iface_stack.push_back(b);
+
+            for (const auto& [ikey, imi] : iit->second.methods)
+            {
+                if (imi.slot >= 0) max_slot = std::max(max_slot, (size_t)imi.slot);
+
+                bool impl = false;
+                llvm::Function* impl_fn = nullptr;
+                auto mit = ci.methods.find(ikey);
+                if (mit != ci.methods.end())
+                {
+                    int ms = mit->second.slot;
+                    bool is_pure = (ms >= 0 && ms < (int)ci.pure_keys.size() && !ci.pure_keys[ms].empty());
+                    if (!is_pure) { impl = true; impl_fn = mit->second.fn; }
+                }
+                if (impl && imi.slot >= 0) ifill[imi.slot] = impl_fn;
+            }
+        }
+
+        std::vector<llvm::Constant*> vs(max_slot + 1, nullptr);
+        vs[0] = ci.dtor;
+        vs[1] = llvm::ConstantExpr::getIntToPtr(llvm::ConstantInt::get(i64Ty, ci.type_id), ptrTy);
+        for (const auto& [k, cm] : ci.methods)
+            if (cm.slot >= 0 && cm.fn && (size_t)cm.slot < vs.size())
+                vs[(size_t)cm.slot] = cm.fn;
+        for (const auto& [s, f] : ifill)
+            if (s >= 0 && (size_t)s < vs.size())
+                vs[(size_t)s] = f;
+
+        for (auto& c : vs)
+            if (!c) c = llvm::ConstantPointerNull::get(ptrTy);
+
+        if (ci.vtable)
+        {
+            ci.vtable->setName("");
+            ci.vtable->eraseFromParent();
+        }
+
+        auto* arrTy = llvm::ArrayType::get(ptrTy, vs.size());
+        ci.vtable = new llvm::GlobalVariable(ctx.module, arrTy, true,
+            llvm::GlobalValue::InternalLinkage, llvm::ConstantArray::get(arrTy, vs), name + ".vtable");
+        ci.vslots = vs;
+        ci.pure_keys.assign(vs.size(), "");
+    }
 }
 
 // Build FAB RC wrapper types (vtable + dtor + interface method thunks) for native
@@ -223,7 +344,7 @@ static void gen_all(CodegenContext& ctx, std::vector<std::unique_ptr<Statement>>
 static void write_lib_manifest(const std::vector<std::unique_ptr<Statement>>& statements,
                                const CompileOptions& opts)
 {
-    std::ofstream out(opts.manifest_path);
+    std::ofstream out(utf8_to_path(opts.manifest_path));
     if (!out.is_open())
         throw std::runtime_error("Cannot open manifest '" + opts.manifest_path + "'!");
 
@@ -271,6 +392,61 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
     ctx.lib_mode = opts.lib_mode;
     g_ctx = &ctx;
 
+    llvm::InitializeNativeTarget();
+    llvm::InitializeNativeTargetAsmPrinter();
+    llvm::InitializeNativeTargetAsmParser();
+
+#ifdef _WIN32
+    std::string targetTriple = "x86_64-w64-windows-gnu";
+#else
+    std::string targetTriple = "x86_64-unknown-linux-gnu";
+#endif
+
+    std::string error;
+    auto target = llvm::TargetRegistry::lookupTarget(targetTriple, error);
+    if (!target)
+        throw std::runtime_error("Target lookup failed: " + error);
+
+    std::string cpu = opts.cpu, features;
+    if (cpu == "native")
+    {
+        cpu = llvm::sys::getHostCPUName().str();
+        for (auto& f : llvm::sys::getHostCPUFeatures())
+            features += (f.second ? "+" : "-") + f.first().str() + ",";
+        if (!features.empty()) features.pop_back();
+    }
+#ifdef _WIN32
+    auto reloc = llvm::Reloc::PIC_;
+#else
+    auto reloc = llvm::Reloc::Static;
+#endif
+    llvm::OptimizationLevel level = llvm::OptimizationLevel::O0;
+    if      (opts.size_opt == 's') level = llvm::OptimizationLevel::Os;
+    else if (opts.size_opt == 'z') level = llvm::OptimizationLevel::Oz;
+    else switch (opts.opt_level)
+    {
+        case 0: level = llvm::OptimizationLevel::O0; break;
+        case 1: level = llvm::OptimizationLevel::O1; break;
+        case 2: level = llvm::OptimizationLevel::O2; break;
+        case 3: level = llvm::OptimizationLevel::O3; break;
+        default: break;
+    }
+
+    llvm::CodeGenOptLevel cgLevel = llvm::CodeGenOptLevel::Default;
+    if      (level == llvm::OptimizationLevel::O0) cgLevel = llvm::CodeGenOptLevel::None;
+    else if (level == llvm::OptimizationLevel::O1) cgLevel = llvm::CodeGenOptLevel::Less;
+    else if (level == llvm::OptimizationLevel::O3) cgLevel = llvm::CodeGenOptLevel::Aggressive;
+
+    llvm::TargetOptions topts;
+    topts.FunctionSections = true;
+    topts.DataSections = true;
+    auto targetMachine = target->createTargetMachine(
+        targetTriple, cpu, features, topts,
+        std::optional<llvm::Reloc::Model>(reloc), std::nullopt, cgLevel);
+
+    module.setDataLayout(targetMachine->createDataLayout());
+    module.setTargetTriple(llvm::Triple(targetTriple));
+
     ctx.init_fn = llvm::Function::Create(
     llvm::FunctionType::get(builder.getVoidTy(), false),
     llvm::Function::InternalLinkage, "__fab_init_globals", module);
@@ -280,6 +456,8 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
 
     auto declared = declare_classes(ctx, statements);
     if (!g_diags.empty()) return;
+
+    compact_vtable_slots(ctx);
 
     prepare_native_wraps(ctx);
     if (!g_diags.empty()) return;
@@ -326,41 +504,6 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
     builder.SetInsertPoint(ctx.init_tail);
     builder.CreateRetVoid();
 
-    llvm::InitializeNativeTarget();
-    llvm::InitializeNativeTargetAsmPrinter();
-    llvm::InitializeNativeTargetAsmParser();
-
-#ifdef _WIN32
-    std::string targetTriple = "x86_64-w64-windows-gnu";
-#else
-    std::string targetTriple = "x86_64-unknown-linux-gnu";
-#endif
-
-    std::string error;
-    auto target = llvm::TargetRegistry::lookupTarget(targetTriple, error);
-    if (!target)
-        throw std::runtime_error("Target lookup failed: " + error);
-
-    std::string cpu = opts.cpu, features;
-    if (cpu == "native")
-    {
-        cpu = llvm::sys::getHostCPUName().str();
-        for (auto& f : llvm::sys::getHostCPUFeatures())
-            features += (f.second ? "+" : "-") + f.first().str() + ",";
-        if (!features.empty()) features.pop_back();
-    }
-#ifdef _WIN32
-    auto reloc = llvm::Reloc::PIC_;
-#else
-    auto reloc = llvm::Reloc::Static;
-#endif
-    auto targetMachine = target->createTargetMachine(
-        targetTriple, cpu, features, llvm::TargetOptions(),
-        std::optional<llvm::Reloc::Model>(reloc));
-
-    module.setDataLayout(targetMachine->createDataLayout());
-    module.setTargetTriple(llvm::Triple(targetTriple));
-
     if (llvm::verifyModule(module, &llvm::errs()))
         throw std::runtime_error("LLVM module verification failed!");
 
@@ -375,18 +518,6 @@ void compile(std::vector<std::unique_ptr<Statement>>& statements,
     PB.registerFunctionAnalyses(FAM);
     PB.registerLoopAnalyses(LAM);
     PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
-
-    llvm::OptimizationLevel level = llvm::OptimizationLevel::O0;
-    if      (opts.size_opt == 's') level = llvm::OptimizationLevel::Os;
-    else if (opts.size_opt == 'z') level = llvm::OptimizationLevel::Oz;
-    else switch (opts.opt_level)
-    {
-        case 0: level = llvm::OptimizationLevel::O0; break;
-        case 1: level = llvm::OptimizationLevel::O1; break;
-        case 2: level = llvm::OptimizationLevel::O2; break;
-        case 3: level = llvm::OptimizationLevel::O3; break;
-        default: break;
-    }
 
     llvm::ModulePassManager MPM = (level == llvm::OptimizationLevel::O0)
         ? PB.buildO0DefaultPipeline(level)

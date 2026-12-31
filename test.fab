@@ -1,4 +1,1 @@
-use "lib.fab";
-#define LATER 1
-
-writeln LIB;
+writeln "Hello, World!";

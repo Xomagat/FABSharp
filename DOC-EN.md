@@ -84,7 +84,7 @@ fab [options] file.fab
 | `--check` | check syntax only |
 | `-r`, `--run` | run the program after building and show its exit code |
 | `--keep-obj` | keep the object file after linking |
-| `--cpu=<name>` | target CPU (default `x86-64-v3`) |
+| `--cpu=<name>` | target CPU (default `native`; pass `--cpu=x86-64` for a portable binary) |
 | `-V`, `--verbose` | show build stages |
 
 For example, `fab -r hello.fab` builds and immediately runs the program, while `fab --check hello.fab` quickly checks whether the syntax has any errors.

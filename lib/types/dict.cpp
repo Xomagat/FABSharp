@@ -25,6 +25,10 @@ FAB_LIST_IMPORT(double, double)
 FAB_LIST_IMPORT(string, const char*)
 FAB_LIST_IMPORT(bool,   unsigned char)
 FAB_LIST_IMPORT(ptr,    void*)
+FAB_LIST_IMPORT(obj,    void*)
+
+extern "C" void fab_retain(void*);
+extern "C" void fab_release(void*);
 
 // Dict keeps insertion order:
 // keys[] and vals[] are plain arrays, index[] is an open-addressing hash table with entry numbers.
@@ -396,6 +400,90 @@ FAB_DICT_VALUES(long,   long long)
 FAB_DICT_VALUES(short,  short)
 FAB_DICT_VALUES(char,   char)
 FAB_DICT_VALUES(string, const char*)
+
+// RC object values: the dict owns one reference per stored value.
+// get / get_or / value_at return borrowed pointers (the caller retains when
+// storing into an owning slot); pop transfers the stored reference to the caller.
+#define FAB_DICT_OBJ(KN, K) \
+  extern "C" void* fab_dict_new_##KN##_obj() { return dict_new<K, void*>(); } \
+  extern "C" void  fab_dict_set_##KN##_obj(void* d, K k, void* v) \
+  { \
+      auto* x = (FabDict<K, void*>*)d; \
+      K key = dict_nk(k); \
+      fab_retain(v); \
+      int e = dict_find<K, void*>(x, key); \
+      if (e >= 0) { void* old = x->vals[e]; x->vals[e] = v; fab_release(old); return; } \
+      dict_set<K, void*>(x, key, v); \
+  } \
+  extern "C" int   fab_dict_length_##KN##_obj(void* d)          { auto* x = (FabDict<K, void*>*)d; return x->len - x->dead; } \
+  extern "C" bool  fab_dict_contains_##KN##_obj(void* d, K k)   { return dict_find<K, void*>((FabDict<K, void*>*)d, k) >= 0; } \
+  extern "C" void  fab_dict_print_##KN##_obj(void* d)           { dict_print<K, void*>((FabDict<K, void*>*)d); } \
+  extern "C" void* fab_dict_get_##KN##_obj(void* d, K k)        { return dict_get<K, void*>((FabDict<K, void*>*)d, k); } \
+  extern "C" void* fab_dict_get_or_##KN##_obj(void* d, K k, void* def) { return dict_get_or<K, void*>((FabDict<K, void*>*)d, k, def); } \
+  extern "C" bool  fab_dict_empty_##KN##_obj(void* d)           { auto* x = (FabDict<K, void*>*)d; return x->len == x->dead; } \
+  extern "C" int   fab_dict_capacity_##KN##_obj(void* d)        { return ((FabDict<K, void*>*)d)->cap; } \
+  extern "C" bool  fab_dict_contains_value_##KN##_obj(void* d, void* v) { return dict_has_value<K, void*>((FabDict<K, void*>*)d, v); } \
+  extern "C" bool  fab_dict_remove_##KN##_obj(void* d, K k) \
+  { \
+      auto* x = (FabDict<K, void*>*)d; \
+      int e = dict_find<K, void*>(x, k); \
+      if (e < 0) return false; \
+      void* old = x->vals[e]; \
+      dict_remove_at<K, void*>(x, e); \
+      fab_release(old); \
+      return true; \
+  } \
+  extern "C" void* fab_dict_pop_##KN##_obj(void* d, K k)        { return dict_pop<K, void*>((FabDict<K, void*>*)d, k); } \
+  extern "C" void  fab_dict_clear_##KN##_obj(void* d) \
+  { \
+      auto* x = (FabDict<K, void*>*)d; \
+      for (int i = 0; i < x->len; ++i) if (x->alive[i]) fab_release(x->vals[i]); \
+      dict_clear<K, void*>(x); \
+  } \
+  extern "C" K     fab_dict_key_at_##KN##_obj(void* d, int i)   { return dict_key_at<K, void*>((FabDict<K, void*>*)d, i); } \
+  extern "C" void* fab_dict_value_at_##KN##_obj(void* d, int i) { return dict_value_at<K, void*>((FabDict<K, void*>*)d, i); } \
+  extern "C" void  fab_dict_merge_##KN##_obj(void* d, void* o) \
+  { \
+      auto* dst = (FabDict<K, void*>*)d; auto* src = (FabDict<K, void*>*)o; \
+      if (!dst || !src || dst == src) return; \
+      for (int i = 0; i < src->len; ++i) \
+          if (src->alive[i]) fab_dict_set_##KN##_obj(d, src->keys[i], src->vals[i]); \
+  } \
+  extern "C" void* fab_dict_copy_##KN##_obj(void* d) \
+  { \
+      auto* x = (FabDict<K, void*>*)d; \
+      void* r = fab_dict_new_##KN##_obj(); \
+      for (int i = 0; i < x->len; ++i) \
+          if (x->alive[i]) fab_dict_set_##KN##_obj(r, x->keys[i], x->vals[i]); \
+      return r; \
+  } \
+  extern "C" void* fab_dict_keys_##KN##_obj(void* d) \
+  { \
+      auto* x = (FabDict<K, void*>*)d; \
+      void* l = fab_list_new_##KN(); \
+      for (int i = 0; i < x->len; ++i) if (x->alive[i]) fab_list_addend_##KN(l, dict_copy_key(x->keys[i])); \
+      return l; \
+  } \
+  extern "C" void* fab_dict_values_##KN##_obj(void* d) \
+  { \
+      auto* x = (FabDict<K, void*>*)d; \
+      void* l = fab_list_new_obj(); \
+      for (int i = 0; i < x->len; ++i) if (x->alive[i]) fab_list_addend_obj(l, x->vals[i]); \
+      return l; \
+  } \
+  extern "C" void fab_dict_free_##KN##_obj(void* d) \
+  { \
+      auto* x = (FabDict<K, void*>*)d; \
+      if (!x) return; \
+      for (int i = 0; i < x->len; ++i) if (x->alive[i]) fab_release(x->vals[i]); \
+      dict_free<K, void*>(x); \
+  }
+
+FAB_DICT_OBJ(int,    int)
+FAB_DICT_OBJ(long,   long long)
+FAB_DICT_OBJ(short,  short)
+FAB_DICT_OBJ(char,   char)
+FAB_DICT_OBJ(string, const char*)
 
 extern "C" void fab_slist_addend(void* l, const void* v, int esz);
 extern "C" void fab_slist_reserve(void* l, int n, int esz);

@@ -88,6 +88,7 @@ inline llvm::Value* emit_spawn(CodegenContext& ctx, const std::string& fname,
 
     llvm::Function* fn = nullptr;
     std::string ret_name;
+    std::vector<std::string> param_types;
     int best = INT_MAX;
     for (auto& q : ns_candidates(ctx, fname))
     {
@@ -95,6 +96,7 @@ inline llvm::Value* emit_spawn(CodegenContext& ctx, const std::string& fname,
         {
             fn = it->second;
             ret_name = ctx.func_ret[mangle_name(q, types)];
+            param_types = types;
             break;
         }
 
@@ -113,7 +115,8 @@ inline llvm::Value* emit_spawn(CodegenContext& ctx, const std::string& fname,
             {
                 best = total;
                 fn = ctx.functions.at(mangle_name(q, sig.types));
-                ret_name = ctx.func_ret[mangle_name(q, sig.types)]; // NEW
+                ret_name = ctx.func_ret[mangle_name(q, sig.types)];
+                param_types = sig.types;
             }
         }
         if (fn) break;
@@ -144,7 +147,12 @@ inline llvm::Value* emit_spawn(CodegenContext& ctx, const std::string& fname,
 
     b.CreateStore(th, b.CreateStructGEP(envTy, env, 0));
     for (size_t i = 0; i < vals.size(); ++i)
-        b.CreateStore(coerceToType(vals[i], pt[i], b), b.CreateStructGEP(envTy, env, (unsigned)i + 1));
+    {
+        llvm::Value* av = coerceToType(vals[i], pt[i], b);
+        if (i < param_types.size() && is_rc_type(param_types[i]))
+            emit_retain(ctx, av); // env takes its own +1; caller keeps its ref
+        b.CreateStore(av, b.CreateStructGEP(envTy, env, (unsigned)i + 1));
+    }
 
     auto* tty = llvm::FunctionType::get(b.getPtrTy(), {b.getPtrTy()}, false);
     auto* thunk = llvm::Function::Create(tty, llvm::Function::InternalLinkage, "spawn.thunk", ctx.module);
@@ -167,6 +175,15 @@ inline llvm::Value* emit_spawn(CodegenContext& ctx, const std::string& fname,
             auto resFn = ctx.module.getOrInsertFunction("fab_thread_result",
                 llvm::FunctionType::get(tb.getPtrTy(), {tb.getPtrTy()}, false));
             tb.CreateStore(r, tb.CreateCall(resFn, {h}));
+        }
+
+        for (size_t i = 0; i < pt.size(); ++i)
+        {
+            if (i >= param_types.size() || !is_rc_type(param_types[i])) continue;
+            auto rel = ctx.module.getOrInsertFunction("fab_release",
+                llvm::FunctionType::get(tb.getVoidTy(), {tb.getPtrTy()}, false));
+            if (auto* rf = llvm::dyn_cast<llvm::Function>(rel.getCallee())) rf->setDoesNotThrow();
+            tb.CreateCall(rel, {a[i]});
         }
 
         tb.CreateCall(ctx.module.getOrInsertFunction("free",
@@ -245,7 +262,7 @@ inline llvm::Value* call_user_converted(CodegenContext& ctx, const std::string& 
 
     llvm::Value* r = ctx.builder.CreateCall(fn, out);
     auto& rt = ctx.func_ret[key];
-    if (is_rc_type(rt)) ctx.owned_values.insert(r);
+    note_owned_rc(ctx, r, rt);
     if (rt != "void") ctx.value_types[r] = rt;
     return r;
 }
@@ -317,8 +334,13 @@ public:
                         || sym.starts_with("fab_list_max_")    || sym.starts_with("fab_list_pop_")
                         || sym.starts_with("fab_dict_get_")    || sym.starts_with("fab_dict_value_at_")
                         || sym.starts_with("fab_dict_pop_")    || sym.starts_with("fab_json_ref_");
-            bool transfers = is_rc_type(info.return_type) && sym.starts_with("fab_list_pop_");
-            if (!borrows || transfers) ctx.owned_values.insert(r);
+            bool transfers = is_rc_type(info.return_type)
+                          && (sym.starts_with("fab_list_pop_") || sym.starts_with("fab_dict_pop_"));
+            if (!borrows || transfers)
+            {
+                ctx.owned_values.insert(r);
+                note_owned_rc(ctx, r, info.return_type);
+            }
         }
         return r;
     }
@@ -399,7 +421,12 @@ public:
                 a = wrap_native_if_needed(ctx, a, f.type, args[i].get());
                 check_class_assign(ctx, a, f.type);
             }
-            v = b.CreateInsertValue(v, coerceToType(a, lt, b), {(unsigned)idx});
+            a = coerceToType(a, lt, b);
+            if (is_rc_type(f.type) && !args[i]->is_null_literal())
+            {
+                if (!claim_fresh(ctx, a)) emit_retain(ctx, a);
+            }
+            v = b.CreateInsertValue(v, a, {(unsigned)idx});
         }
         ctx.value_types[v] = st;
         return v;
@@ -433,7 +460,7 @@ public:
                         c.emit = [fn, key](CodegenContext& cx, std::vector<llvm::Value*>& v) -> llvm::Value* {
                             llvm::Value* r = cx.builder.CreateCall(fn, v);
                             auto& rt = cx.func_ret[key];
-                            if (is_rc_type(rt)) cx.owned_values.insert(r);
+                            note_owned_rc(cx, r, rt);
                             if (rt != "void") cx.value_types[r] = rt;
                             return r;
                         };

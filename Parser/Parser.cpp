@@ -4,6 +4,7 @@
 
 #include "Parser.h"
 #include "Lexer.h"
+#include "PathUtils.h"
 
 #include <cctype>
 
@@ -186,8 +187,11 @@ std::unique_ptr<Statement> Parser::statement_impl()
 
                     for (const auto& m : manifests)
                     {
-                        std::filesystem::path p = m;
-                        if (p.stem().string() == name || p.filename().string() == name || p.string() == name)
+                        std::filesystem::path p = utf8_to_path(m);
+                        const std::string ms = path_to_utf8(p.stem());
+                        const std::string mf = path_to_utf8(p.filename());
+                        const std::string mp = path_to_utf8(p);
+                        if (ms == name || mf == name || mp == name || m == name)
                         {
                             manifest = p;
                             break;
@@ -211,23 +215,27 @@ std::unique_ptr<Statement> Parser::statement_impl()
             }
             else if (get(0).get_type() == token_type::TEXT)
             {
-                std::filesystem::path rel = consume(token_type::TEXT).get_text();
+                std::filesystem::path rel = utf8_to_path(consume(token_type::TEXT).get_text());
 
                 std::filesystem::path found;
                 for (auto& dir : {base_dir, exe_dir})
                 {
                     auto p = dir / rel;
-                    if (std::filesystem::exists(p)) { found = p; break; }
+                    std::error_code ec;
+                    if (std::filesystem::exists(p, ec) && !ec) { found = p; break; }
                 }
                 if (found.empty())
-                    throw std::runtime_error("Module '" + rel.string() + "' not found (looked in '"
-                                             + base_dir.string() + "' and '" + exe_dir.string() + "')!");
+                    throw std::runtime_error("Module '" + path_to_utf8(rel) + "' not found (looked in '"
+                                             + path_to_utf8(base_dir) + "' and '" + path_to_utf8(exe_dir) + "')!");
 
-                std::string path = std::filesystem::canonical(found).string();
+                std::error_code ec;
+                auto canon = std::filesystem::canonical(found, ec);
+                std::filesystem::path full_path = ec ? found.lexically_normal() : canon;
+                std::string path = path_to_utf8(full_path);
 
                 if (!loaded_fab_modules.contains(path))
                 {
-                    auto module_statements = load_fab_module(path);
+                    auto module_statements = load_fab_module(full_path);
                     pending_imports.push_back(std::make_unique<FileScopeStatement>(path));
                     for (auto& s : module_statements)
                         pending_imports.push_back(std::move(s));
@@ -2383,7 +2391,7 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
 {
     std::ifstream file(path);
     if (!file.is_open())
-        throw std::runtime_error("Library '" + path.string() + "' not found!");
+        throw std::runtime_error("Library '" + path_to_utf8(path) + "' not found!");
 
     std::string line;
     std::string manifest_ns;
@@ -2871,7 +2879,9 @@ void Parser::load_stdlib_manifest(const std::filesystem::path& path)
 
 std::vector<std::unique_ptr<Statement>> Parser::load_fab_module(const std::filesystem::path& path)
 {
-    auto canonical = std::filesystem::canonical(path).string();
+    std::error_code ec;
+    auto canon_path = std::filesystem::canonical(path, ec);
+    auto canonical = path_to_utf8(ec ? path.lexically_normal() : canon_path);
 
     if (loaded_fab_modules.contains(canonical))
         return {};

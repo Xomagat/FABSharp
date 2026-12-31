@@ -29,14 +29,18 @@ public:
         context.builder.CreateBr(condBB);
 
         context.builder.SetInsertPoint(condBB);
+        size_t cm = context.temps.size();
         llvm::Value* condVal = to_bool(condition->codegen(context), context.builder);
+        release_temps(context, cm);
         context.builder.CreateCondBr(condVal, bodyBB, endBB);
 
         context.builder.SetInsertPoint(bodyBB);
         size_t body_scope = context.scopes.size();
         raii_push_scope(context);
         context.loop_stack.push_back({condBB, endBB, context.try_stack.size(), body_scope});
+        size_t bm = context.temps.size();
         while_statement->codegen(context);
+        release_temps(context, bm);
         context.loop_stack.pop_back();
         raii_pop_scope(context);
 
@@ -70,7 +74,9 @@ public:
         size_t body_scope = context.scopes.size();
         raii_push_scope(context);
         context.loop_stack.push_back({condBB, endBB, context.try_stack.size(), body_scope});
+        size_t bm = context.temps.size();
         while_statement->codegen(context);
+        release_temps(context, bm);
         context.loop_stack.pop_back();
         raii_pop_scope(context);
 
@@ -78,7 +84,9 @@ public:
             context.builder.CreateBr(condBB);
 
         context.builder.SetInsertPoint(condBB);
+        size_t cm = context.temps.size();
         llvm::Value* condVal = to_bool(condition->codegen(context), context.builder);
+        release_temps(context, cm);
         context.builder.CreateCondBr(condVal, bodyBB, endBB);
 
         context.builder.SetInsertPoint(endBB);
@@ -109,7 +117,11 @@ public:
         raii_push_scope(context);
 
         if (initialization)
+        {
+            size_t im = context.temps.size();
             initialization->codegen(context);
+            release_temps(context, im);
+        }
 
         llvm::Function* function = context.builder.GetInsertBlock()->getParent();
 
@@ -123,7 +135,9 @@ public:
         context.builder.SetInsertPoint(condBB);
         if (condition)
         {
+            size_t cm = context.temps.size();
             llvm::Value* condVal = to_bool(condition->codegen(context), context.builder);
+            release_temps(context, cm);
             context.builder.CreateCondBr(condVal, bodyBB, endBB);
         }
         else
@@ -133,7 +147,9 @@ public:
         size_t body_scope = context.scopes.size();
         raii_push_scope(context);
         context.loop_stack.push_back({incrBB, endBB, context.try_stack.size(), body_scope});
+        size_t bm = context.temps.size();
         for_statement->codegen(context);
+        release_temps(context, bm);
         context.loop_stack.pop_back();
         raii_pop_scope(context);
 
@@ -142,7 +158,11 @@ public:
 
         context.builder.SetInsertPoint(incrBB);
         if (increment)
+        {
+            size_t im2 = context.temps.size();
             increment->codegen(context);
+            release_temps(context, im2);
+        }
         context.builder.CreateBr(condBB);
 
         context.builder.SetInsertPoint(endBB);
@@ -298,7 +318,9 @@ public:
         size_t body_scope = ctx.scopes.size();
         raii_push_scope(ctx);
         ctx.loop_stack.push_back({incrBB, endBB, ctx.try_stack.size(), body_scope});
+        size_t bm = ctx.temps.size();
         body->codegen(ctx);
+        release_temps(ctx, bm);
         ctx.loop_stack.pop_back();
         raii_pop_scope(ctx);
 

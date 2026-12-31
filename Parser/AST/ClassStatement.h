@@ -140,7 +140,14 @@ public:
             else if (f.type == "string")   v = b.CreateGlobalStringPtr("");
             else if (is_rc_type(f.type))   v = llvm::ConstantPointerNull::get(b.getPtrTy());
 
-            if (v) b.CreateStore(v, b.CreateStructGEP(ci.st, self, (unsigned)i + ci.off));
+            if (v)
+            {
+                if (is_rc_type(f.type))
+                {
+                    if (!claim_fresh(ctx, v)) emit_retain(ctx, v);
+                }
+                b.CreateStore(v, b.CreateStructGEP(ci.st, self, (unsigned)i + ci.off));
+            }
         }
     }
 };
@@ -476,9 +483,7 @@ public:
             else
             {
                 slot = 2;
-                while (used_cslots.contains(slot) || slot >= 1024) ++slot;
-                if (slot >= 1024)
-                    throw std::runtime_error("Class '" + name + "' has too many methods (limit 1022)");
+                while (used_cslots.contains(slot)) ++slot;
                 used_cslots.insert(slot);
                 if ((size_t)slot >= ci.vslots.size())
                 {
@@ -637,6 +642,7 @@ public:
         if (ci.is_abstract)
             throw std::runtime_error("Cannot create an instance of abstract class '" + cls + "'");
         llvm::Value* obj = emit_object_alloc(ctx, cls);
+        note_owned_rc(ctx, obj, cls);
 
         if (ci.ctors.empty())
         {
@@ -758,7 +764,11 @@ public:
         if (!value->is_null_literal()) check_class_assign(ctx, v, ft);
         v = coerceToType(v, lt, ctx.builder);
 
-        if (is_rc_type(ft) && !in_struct) { emit_store_ref(ctx, ptr, v); return; }
+        if (is_rc_type(ft))
+        {
+            if (!in_struct) { emit_store_ref(ctx, ptr, v); return; }
+            if (!claim_fresh(ctx, v)) emit_retain(ctx, v);
+        }
         raii_release_expr(ctx, *value);
         ctx.builder.CreateStore(v, ptr);
     }
@@ -891,7 +901,7 @@ public:
                                                      + (mp->is_protected ? "protected" : "private") + "!");
                         llvm::Value* r = cx.builder.CreateCall(mp->fn, v);
                         if (mp->ret != "void") cx.value_types[r] = mp->ret;
-                        if (is_rc_type(cx.func_ret[name])) cx.owned_values.insert(r);
+                        note_owned_rc(cx, r, mp->ret);
                         return r;
                     };
                     cands.push_back(std::move(c));
@@ -962,7 +972,7 @@ public:
 
         llvm::Value* r = ctx.builder.CreateCall(mi->fn, vals);
         if (mi->ret != "void") ctx.value_types[r] = mi->ret;
-        if (is_rc_type(ctx.func_ret[name])) ctx.owned_values.insert(r);
+        note_owned_rc(ctx, r, mi->ret);
         return r;
     }
 

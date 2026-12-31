@@ -19,14 +19,16 @@
 inline llvm::Value* emit_size_of(CodegenContext& ctx, llvm::Type* t)
 {
     const llvm::DataLayout& dl = ctx.module.getDataLayout();
-    uint64_t bits = dl.getTypeSizeInBits(t);
-    return ctx.builder.getInt64(bits);
+    uint64_t bytes = dl.getTypeAllocSize(t).getFixedValue();
+    return ctx.builder.getInt64(bytes);
 }
 
 inline int exc_type_id(const std::string& t)
 {
-    static std::unordered_map<std::string, int> ids;
-    return ids.try_emplace(t, (int)ids.size() + 1).first->second;
+    uint32_t h = 2166136261u;
+    for (unsigned char c : t) { h ^= c; h *= 16777619u; }
+    int id = (int)(h & 0x7fffffffu);
+    return id ? id : 1;
 }
 
 class NewValueExpression : public Expression
@@ -401,18 +403,11 @@ public:
             throw std::runtime_error("Cannot throw null!");
 
         llvm::Value* v = expr->codegen(context);
-        raii_release_expr(context, *expr);
         std::string t = type_of(context, v);
         if (t == "void")
             throw std::runtime_error("Cannot throw a void value!");
 
-        auto mallocFn = context.module.getOrInsertFunction("malloc",
-            llvm::FunctionType::get(b.getPtrTy(), {b.getInt64Ty()}, false));
-        llvm::Value* payload = b.CreateCall(mallocFn,
-            {emit_size_of(context, v->getType())}, "exc.payload");
-        b.CreateStore(v, payload);
-
-        llvm::Value* typeId = b.getInt32(exc_type_id(t));
+        // Compute the message before moving the reference out of a local variable.
         llvm::Value* msg;
 
         if (t == "string") msg = v;
@@ -422,16 +417,51 @@ public:
         else
             msg = context.builder.CreateGlobalStringPtr("");
 
+        // The exception owns one RC reference to the thrown object.
+        // For a local owning variable transfer its reference (move) and disarm
+        // the slot: longjmp may skip this frame's cleanup entirely, so retaining
+        // and relying on unwinding would leak. Fresh +1 values move as-is;
+        // borrowed values get an extra retain.
+        bool is_rc = is_rc_type(t);
+        bool moved_local = false;
+        if (is_rc)
+        {
+            std::string vname = expr->var_name();
+            auto vit = context.variables.find(vname);
+            if (!vname.empty() && vit != context.variables.end() && context.var_owned.count(vname))
+            {
+                if (auto* ai = llvm::dyn_cast<llvm::AllocaInst>(vit->second);
+                    ai && raii_slot_depth(context, ai) >= 0)
+                {
+                    bool vol = context.volatile_locals || !context.try_collectors.empty();
+                    raii_release_var(context, vname);
+                    context.builder.CreateStore(llvm::ConstantPointerNull::get(b.getPtrTy()), ai)
+                        ->setVolatile(vol);
+                    moved_local = true;
+                }
+            }
+            if (!moved_local && !claim_fresh(context, v)) emit_retain(context, v);
+        }
+        raii_release_expr(context, *expr);
+
+        auto mallocFn = context.module.getOrInsertFunction("malloc",
+            llvm::FunctionType::get(b.getPtrTy(), {b.getInt64Ty()}, false));
+        llvm::Value* payload = b.CreateCall(mallocFn,
+            {emit_size_of(context, type_to_llvm(t, b))}, "exc.payload");
+        b.CreateStore(v, payload);
+
+        llvm::Value* typeId = b.getInt32(exc_type_id(t));
+
         auto throwFn = context.module.getOrInsertFunction("fab_throw",
             llvm::FunctionType::get(b.getVoidTy(),
-                {b.getInt32Ty(), b.getPtrTy(), b.getPtrTy()}, false));
+                {b.getInt32Ty(), b.getPtrTy(), b.getPtrTy(), b.getInt32Ty()}, false));
         if (auto* f = llvm::dyn_cast<llvm::Function>(throwFn.getCallee()))
         {
             f->setDoesNotReturn();
             f->addFnAttr(llvm::Attribute::Cold);
         }
 
-        auto* call = b.CreateCall(throwFn, {typeId, payload, msg});
+        auto* call = b.CreateCall(throwFn, {typeId, payload, msg, b.getInt32(is_rc ? 1 : 0)});
         call->setDoesNotReturn();
         b.CreateUnreachable();
     }
@@ -599,10 +629,12 @@ public:
 
         auto mk = [&](const char* n) { return llvm::BasicBlock::Create(ctx.context, n, fn); };
         auto* endBB = mk("try.end");
+        size_t base_tmark = ctx.temps.size();
 
         llvm::AllocaInst* outer = nullptr;
         llvm::BasicBlock* outerThrown = nullptr;
         std::vector<ScopeVar> outer_vars;
+        size_t outer_tmark = base_tmark;
         if (fin)
         {
             auto* outerBody = mk("try.outer");
@@ -614,7 +646,11 @@ public:
         }
 
         if (catches.empty())
+        {
+            outer_tmark = ctx.temps.size();
             body->codegen(ctx);
+            release_temps(ctx, outer_tmark);
+        }
         else
         {
             auto* tryBB  = mk("try.body");
@@ -626,9 +662,11 @@ public:
             b.SetInsertPoint(tryBB);
             ctx.try_stack.push_back({nullptr, ctx.scopes.size()});
             ctx.try_collectors.push_back(&try_vars);
+            size_t try_tmark = ctx.temps.size();
             body->codegen(ctx);
             ctx.try_collectors.pop_back();
             ctx.try_stack.pop_back();
+            release_temps(ctx, try_tmark);
             if (!b.GetInsertBlock()->getTerminator())
             {
                 emit_try_pop(ctx);
@@ -637,6 +675,7 @@ public:
 
             b.SetInsertPoint(dispBB);
             raii_cleanup_list(ctx, try_vars);
+            ctx.temps.resize(try_tmark);
             std::vector<llvm::BasicBlock*> cbb;
             for (size_t i = 0; i < catches.size(); ++i) cbb.push_back(mk("catch.body"));
             auto* noMatch = mk("catch.nomatch");
@@ -662,12 +701,35 @@ public:
 
                 auto sv_vars = ctx.variables; auto sv_types = ctx.var_types;
                 auto sv_const = ctx.const_vars; auto sv_owned = ctx.var_owned;
+                size_t saved_cols_n = ctx.try_collectors.size();
+                size_t saved_stack_n = ctx.try_stack.size();
+
+                auto* catchBody = mk("catch.exec");
+                auto* catchThrown = mk("catch.thrown");
+                llvm::AllocaInst* catchRec = emit_try_enter(ctx, catchBody, catchThrown);
+                b.SetInsertPoint(catchBody);
+
+                size_t c_tmark = ctx.temps.size();
+                size_t saved_scopes_n = ctx.scopes.size();
+                raii_push_scope(ctx);
+                std::vector<ScopeVar> catch_vars;
+                ctx.try_collectors.push_back(&catch_vars);
+                ctx.try_stack.push_back({nullptr, saved_scopes_n});
 
                 std::string vt = c.type.empty() ? "string" : c.type;
                 llvm::Value* val;
                 llvm::Value* payload_ptr = emit_rt(ctx, "fab_exc_payload", b.getPtrTy(), {b.getPtrTy()}, {rec});
                 if (c.type.empty())
                 {
+                    llvm::Value* is_rc = emit_rt(ctx, "fab_exc_payload_is_rc", b.getInt32Ty(), {b.getPtrTy()}, {rec});
+                    auto* relBB  = mk("catch.relrc");
+                    auto* contBB = mk("catch.relcont");
+                    b.CreateCondBr(b.CreateICmpNE(is_rc, b.getInt32(0)), relBB, contBB);
+                    b.SetInsertPoint(relBB);
+                    emit_release(ctx, b.CreateLoad(b.getPtrTy(), payload_ptr));
+                    b.CreateBr(contBB);
+                    b.SetInsertPoint(contBB);
+
                     val = emit_rt(ctx, "fab_exc_msg", b.getPtrTy(), {b.getPtrTy()}, {rec});
                     emit_rt(ctx, "free", b.getVoidTy(), {b.getPtrTy()}, {payload_ptr});
                 }
@@ -676,18 +738,68 @@ public:
                     val = b.CreateLoad(type_to_llvm(vt, b), payload_ptr);
                     emit_rt(ctx, "free", b.getVoidTy(), {b.getPtrTy()}, {payload_ptr});
                 }
-                auto* slot = entry_alloca(b, type_to_llvm(vt, b), c.name);
-                b.CreateStore(val, slot);
+
+                llvm::AllocaInst* slot = nullptr;
+                llvm::AllocaInst* own = nullptr;
+                if (is_rc_type(vt))
+                {
+                    bool vol = ctx.volatile_locals || !ctx.try_collectors.empty();
+                    slot = raii_entry_init(ctx, b.getPtrTy(), c.name, llvm::ConstantPointerNull::get(b.getPtrTy()));
+                    own  = raii_entry_init(ctx, b.getInt1Ty(), c.name + ".own", b.getFalse());
+                    b.CreateStore(val, slot)->setVolatile(vol);
+                    b.CreateStore(b.getTrue(), own)->setVolatile(vol);
+                    raii_register(ctx, slot, own, vt);
+                }
+                else
+                {
+                    slot = entry_alloca(b, type_to_llvm(vt, b), c.name);
+                    b.CreateStore(val, slot);
+                }
                 ctx.variables[c.name] = slot;
                 ctx.var_types[c.name] = vt;
                 ctx.const_vars.erase(c.name);
-                ctx.var_owned.erase(c.name);
+                if (own) ctx.var_owned[c.name] = own;
+                else     ctx.var_owned.erase(c.name);
 
                 c.body->codegen(ctx);
 
-                ctx.variables = sv_vars; ctx.var_types = sv_types;
-                ctx.const_vars = sv_const; ctx.var_owned = sv_owned;
-                if (!b.GetInsertBlock()->getTerminator()) b.CreateBr(after);
+                if (b.GetInsertBlock()->getTerminator())
+                {
+                    // Path already unwound/returned/thrown via our RAII-aware emitters.
+                    // Keep compiler state consistent for the next catch branch.
+                    ctx.try_collectors.resize(saved_cols_n);
+                    ctx.try_stack.resize(saved_stack_n);
+                    ctx.scopes.resize(saved_scopes_n);
+                    ctx.temps.resize(c_tmark);
+                    ctx.variables = sv_vars; ctx.var_types = sv_types;
+                    ctx.const_vars = sv_const; ctx.var_owned = sv_owned;
+                }
+                else
+                {
+                    ctx.try_collectors.pop_back();
+                    ctx.try_stack.pop_back();
+                    release_temps(ctx, c_tmark);
+                    raii_pop_scope(ctx);
+                    if (!b.GetInsertBlock()->getTerminator())
+                    {
+                        emit_try_pop(ctx); // pop catchRec
+                        b.CreateBr(after);
+                    }
+                    ctx.try_collectors.resize(saved_cols_n);
+                    ctx.try_stack.resize(saved_stack_n);
+                    ctx.scopes.resize(saved_scopes_n);
+                    ctx.temps.resize(c_tmark);
+                    ctx.variables = sv_vars; ctx.var_types = sv_types;
+                    ctx.const_vars = sv_const; ctx.var_owned = sv_owned;
+                }
+
+                b.SetInsertPoint(catchThrown);
+                ctx.try_collectors.push_back(&catch_vars);
+                raii_cleanup_list(ctx, catch_vars);
+                ctx.try_collectors.pop_back();
+                ctx.temps.resize(c_tmark);
+                emit_rt(ctx, "fab_rethrow", b.getVoidTy(), {b.getPtrTy()}, {catchRec}, true);
+                b.CreateUnreachable();
             }
             b.SetInsertPoint(after);
         }
@@ -699,13 +811,18 @@ public:
             if (!b.GetInsertBlock()->getTerminator())
             {
                 emit_try_pop(ctx);
+                size_t ftmark = ctx.temps.size();
                 fin->codegen(ctx);
+                release_temps(ctx, ftmark);
                 if (!b.GetInsertBlock()->getTerminator()) b.CreateBr(endBB);
             }
 
             b.SetInsertPoint(outerThrown);
             raii_cleanup_list(ctx, outer_vars);
+            ctx.temps.resize(outer_tmark);
+            size_t otmark = ctx.temps.size();
             fin->codegen(ctx);
+            release_temps(ctx, otmark);
             if (!b.GetInsertBlock()->getTerminator())
             {
                 emit_rt(ctx, "fab_rethrow", b.getVoidTy(), {b.getPtrTy()}, {outer}, true);
@@ -715,6 +832,7 @@ public:
         else if (!b.GetInsertBlock()->getTerminator())
             b.CreateBr(endBB);
 
+        ctx.temps.resize(base_tmark);
         b.SetInsertPoint(endBB);
     }
 };
@@ -753,6 +871,7 @@ public:
         llvm::Value* slot = emit_wait(ctx, *target, expected);
         llvm::Value* v = ctx.builder.CreateLoad(type_to_llvm(expected, ctx.builder), slot);
         ctx.value_types[v] = expected;
+        note_owned_rc(ctx, v, expected); // +1 transferred from thread result slot
         return v;
     }
 

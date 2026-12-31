@@ -41,6 +41,7 @@ add_executable(fab main.cpp
         Parser/Lexer.h
         Parser/Preprocessor.cpp
         Parser/Preprocessor.h
+        Parser/PathUtils.h
         Parser/Token.cpp
         Parser/Token.h
         Parser/TokenType.h
@@ -140,10 +141,18 @@ add_library(fabstd STATIC
 
 if (MSVC)
     string(REGEX REPLACE "/RTC[1su]+" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    # Release LLVM and fabstd are built against the release CRT (/MD) with
+    # LLVM_ENABLE_ABI_BREAKING_CHECKS=0. Debug fab must use the same CRT and
+    # iterator ABI, otherwise STL objects passed across the boundary corrupt.
+    string(REGEX REPLACE "/MDd" "/MD" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    string(REGEX REPLACE "-MDd" "-MD" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    string(REGEX REPLACE "[/-]D_?DEBUG(=[^ ]*)?" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    set_target_properties(fab fabstd PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+    target_compile_options(fab PRIVATE $<$<CONFIG:Debug>:/U_DEBUG>)
 
     target_compile_definitions(fabstd PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 
-    target_compile_options(fabstd PRIVATE /Zl /GS- /utf-8 /O2 /GR-)
+    target_compile_options(fabstd PRIVATE /Zl /GS- /utf-8 /O2 /Gy /Gw /GR- $<$<CONFIG:Debug>:/U_DEBUG>)
 else()
     target_compile_options(fabstd PRIVATE -O2 -fno-exceptions -fno-rtti -fno-math-errno
             -fno-stack-protector -ffunction-sections -fdata-sections)
@@ -162,3 +171,10 @@ elseif (UNIX AND NOT APPLE)
 endif()
 
 add_dependencies(fab fabstd)
+
+if (WIN32 AND TARGET llvm-ar)
+    add_custom_command(TARGET fab POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:fab>/tools"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:llvm-ar>"
+                    "$<TARGET_FILE_DIR:fab>/tools/llvm-ar.exe")
+endif()

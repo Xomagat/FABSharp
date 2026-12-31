@@ -298,6 +298,11 @@ public:
                 && (name == "addend" || name == "add" || name == "insert" || name == "set"))
                 for (size_t i = 1; i < vals.size(); ++i)
                     if (is_rc_type(type_of(ctx, vals[i]))) emit_drop_fresh(ctx, vals[i]);
+            if (!is_list && !is_set && name == "set" && vals.size() >= 3)
+            {
+                auto [k, v] = dict_kv(recv_type);
+                if (is_rc_type(v)) emit_drop_fresh(ctx, vals[2]);
+            }
             return r;
         }
 

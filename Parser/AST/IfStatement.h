@@ -27,9 +27,11 @@ public:
 
     void codegen(CodegenContext &context) const override
     {
+        size_t cm = context.temps.size();
         auto condVal = condition->codegen(context);
 
         condVal = to_bool(condVal, context.builder);
+        release_temps(context, cm);
 
         // Compile-time constant condition (e.g. `if type(T) == "int"` in a
         // template): generate only the taken branch so invalid operations in
@@ -41,6 +43,7 @@ public:
             llvm::BasicBlock* mergeBB = llvm::BasicBlock::Create(context.context, "ifcont", function);
             context.builder.CreateBr(takenBB);
             context.builder.SetInsertPoint(takenBB);
+            size_t bm = context.temps.size();
             if (ci->isZero())
             {
                 if (else_statement) else_statement->codegen(context);
@@ -49,6 +52,7 @@ public:
             {
                 if_statement->codegen(context);
             }
+            release_temps(context, bm);
             if (!context.builder.GetInsertBlock()->getTerminator())
                 context.builder.CreateBr(mergeBB);
             context.builder.SetInsertPoint(mergeBB);
@@ -64,13 +68,21 @@ public:
         context.builder.CreateCondBr(condVal, thenBB, elseBB);
 
         context.builder.SetInsertPoint(thenBB);
-        if_statement->codegen(context);
+        {
+            size_t bm = context.temps.size();
+            if_statement->codegen(context);
+            release_temps(context, bm);
+        }
         if (!context.builder.GetInsertBlock()->getTerminator())
             context.builder.CreateBr(mergeBB);
 
         context.builder.SetInsertPoint(elseBB);
-        if (else_statement)
-            else_statement->codegen(context);
+        {
+            size_t bm = context.temps.size();
+            if (else_statement)
+                else_statement->codegen(context);
+            release_temps(context, bm);
+        }
         if (!context.builder.GetInsertBlock()->getTerminator())
             context.builder.CreateBr(mergeBB);
 
@@ -95,11 +107,13 @@ public:
     {
     }
 
-    llvm::Value* codegen(CodegenContext &context) const override
+    llvm::Value* emit_ternary(CodegenContext& context, const std::string& expected) const
     {
+        size_t cm = context.temps.size();
         auto condVal = condition->codegen(context);
 
         condVal = to_bool(condVal, context.builder);
+        release_temps(context, cm);
 
         llvm::Function* function = context.builder.GetInsertBlock()->getParent();
 
@@ -109,15 +123,23 @@ public:
 
         context.builder.CreateCondBr(condVal, thenBB, elseBB);
 
+        bool has_exp = !expected.empty() && expected != "auto";
+
         context.builder.SetInsertPoint(thenBB);
-        llvm::Value* thenVal = true_expr->codegen(context);
+        llvm::Value* thenVal = has_exp ? true_expr->codegen_expected(context, expected)
+                                       : true_expr->codegen(context);
+        std::string thenType = type_of(context, thenVal);
         thenBB = context.builder.GetInsertBlock();
-        context.builder.CreateBr(mergeBB);
+        bool thenFlows = !thenBB->getTerminator();
+        if (thenFlows) context.builder.CreateBr(mergeBB);
 
         context.builder.SetInsertPoint(elseBB);
-        llvm::Value* elseVal = false_expr->codegen(context);
+        llvm::Value* elseVal = has_exp ? false_expr->codegen_expected(context, expected)
+                                       : false_expr->codegen(context);
+        std::string elseType = type_of(context, elseVal);
         elseBB = context.builder.GetInsertBlock();
-        context.builder.CreateBr(mergeBB);
+        bool elseFlows = !elseBB->getTerminator();
+        if (elseFlows) context.builder.CreateBr(mergeBB);
 
         context.builder.SetInsertPoint(mergeBB);
 
@@ -127,10 +149,33 @@ public:
         }
 
         llvm::PHINode* phi = context.builder.CreatePHI(thenVal->getType(), 2, "terntmp");
-        phi->addIncoming(thenVal, thenBB);
-        phi->addIncoming(elseVal, elseBB);
+        if (thenFlows) phi->addIncoming(thenVal, thenBB);
+        if (elseFlows) phi->addIncoming(elseVal, elseBB);
 
+        std::string resType = has_exp ? expected : thenType;
+        context.value_types[phi] = resType;
+
+        // Branch temporaries stay registered in temps/scopes/try-collectors with
+        // runtime 'own' flags, so exactly the temp from the taken branch is cleaned
+        // by statement/scope/unwind cleanup. The PHI result itself is borrowed:
+        // consumers storing it into an owning slot retain it as usual. This also
+        // handles mixed branches like `cond ? local_var : make_fresh()`.
         return phi;
+    }
+
+    llvm::Value* codegen(CodegenContext &context) const override
+    {
+        return emit_ternary(context, "");
+    }
+
+    llvm::Value* codegen_expected(CodegenContext& context, const std::string& expected) const override
+    {
+        return emit_ternary(context, expected);
+    }
+
+    bool borrows_local(CodegenContext& ctx) const override
+    {
+        return true_expr->borrows_local(ctx) || false_expr->borrows_local(ctx);
     }
 
     std::string to_str() const override
@@ -157,6 +202,7 @@ public:
 
         for (auto& s : statements)
         {
+            if (context.builder.GetInsertBlock()->getTerminator()) break;
             try { s->gen(context); }
             catch (const FabError& e) { g_diags.push_back(e); }
         }

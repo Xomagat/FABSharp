@@ -11,16 +11,18 @@
 #include "Parser/Lexer.h"
 #include "Parser/Preprocessor.h"
 #include "Parser/Parser.h"
+#include "Parser/PathUtils.h"
 
 #include "CodeGen/Compile.h"
 
 #ifdef _WIN32
-#include <windows.h>
 inline std::filesystem::path get_executable_dir()
 {
-    char buffer[MAX_PATH];
-    DWORD len = GetModuleFileNameA(nullptr, buffer, MAX_PATH);
-    return std::filesystem::path(std::string(buffer, len)).parent_path();
+    std::wstring buffer(32768, L'\0');
+    DWORD len = GetModuleFileNameW(nullptr, buffer.data(), (DWORD)buffer.size());
+    if (len == 0) return std::filesystem::current_path();
+    buffer.resize(len);
+    return std::filesystem::path(buffer).parent_path();
 }
 #else
 #include <unistd.h>
@@ -39,27 +41,27 @@ static int run_process(const std::vector<std::string>& args)
 {
     if (args.empty()) return -1;
 #ifdef _WIN32
-    std::string cmdline;
+    std::wstring cmdline;
     for (size_t i = 0; i < args.size(); ++i)
     {
-        if (i) cmdline += ' ';
-        const std::string& a = args[i];
-        bool need_q = a.empty() || a.find_first_of(" \t\"") != std::string::npos;
+        if (i) cmdline += L' ';
+        std::wstring a = utf8_to_wide(args[i]);
+        bool need_q = a.empty() || a.find_first_of(L" \t\"") != std::wstring::npos;
         if (!need_q) { cmdline += a; continue; }
-        cmdline += '"';
+        cmdline += L'"';
         size_t bs = 0;
-        for (char c : a)
+        for (wchar_t c : a)
         {
-            if (c == '\\') { ++bs; }
-            else if (c == '"') { cmdline.append(bs * 2 + 1, '\\'); cmdline += '"'; bs = 0; }
-            else { cmdline.append(bs, '\\'); bs = 0; cmdline += c; }
+            if (c == L'\\') { ++bs; }
+            else if (c == L'"') { cmdline.append(bs * 2 + 1, L'\\'); cmdline += L'"'; bs = 0; }
+            else { cmdline.append(bs, L'\\'); bs = 0; cmdline += c; }
         }
-        cmdline.append(bs * 2, '\\');
-        cmdline += '"';
+        cmdline.append(bs * 2, L'\\');
+        cmdline += L'"';
     }
-    STARTUPINFOA si{}; si.cb = sizeof(si);
+    STARTUPINFOW si{}; si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessA(nullptr, cmdline.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi))
+    if (!CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi))
         return -1;
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1;
@@ -130,18 +132,20 @@ static std::string find_windows_sdk_lib_dir()
         }
     };
 
-    consider("C:/Program Files (x86)/Windows Kits/10/Lib");
-    consider("C:/Program Files/Windows Kits/10/Lib");
+    consider(utf8_to_path("C:/Program Files (x86)/Windows Kits/10/Lib"));
+    consider(utf8_to_path("C:/Program Files/Windows Kits/10/Lib"));
 
-    if (const char* env_lib = std::getenv("LIB")) {
-        std::istringstream iss(env_lib);
-        std::string part;
-        while (std::getline(iss, part, ';')) {
+    if (const wchar_t* env_lib = _wgetenv(L"LIB")) {
+        std::wstringstream iss(env_lib);
+        std::wstring part;
+        while (std::getline(iss, part, L';')) {
+            if (part.empty()) continue;
             fs::path p(part);
-            if (!part.empty() && fs::exists(p / "user32.lib")) return p.string();
+            std::error_code ec;
+            if (fs::exists(p / "user32.lib", ec)) return path_to_utf8(p);
         }
     }
-    return best.string();
+    return path_to_utf8(best);
 }
 #endif
 
@@ -162,7 +166,7 @@ void info()
         << "  --check           parse only, no code generation\n"
         << "  -r, --run         run the program after build\n"
         << "  --keep-obj        keep the object file after linking\n"
-        << "  --cpu=<name>      target CPU (default x86-64-v3)\n"
+        << "  --cpu=<name>      target CPU (default native)\n"
         << "  --lib=<file>      add a .obj/.lib (or .a) to the link\n"
         << "  --MFT=<file>      load an external .manifest for `use`\n"
         << "  -DNAME[=value]    define a macro (default value: 1)\n"
@@ -242,7 +246,7 @@ bool diag_color()
     return on;
 }
 
-int main(int argc, char** argv)
+static int fab_main(int argc, char** argv)
 {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
@@ -252,7 +256,7 @@ int main(int argc, char** argv)
     int rc = parse_args(argc, argv, o);
     if (rc >= 0) return rc;
 
-    std::ifstream file(o.input);
+    std::ifstream file(utf8_to_path(o.input));
     if (!file.is_open())
     {
         std::cout << "Error opening file!" << std::endl;
@@ -265,15 +269,15 @@ int main(int argc, char** argv)
     try
     {
         namespace fs = std::filesystem;
-        fs::path in_path = o.input;
+        fs::path in_path = utf8_to_path(o.input);
         fs::path stem    = in_path;  stem.replace_extension("");
 
         if (!o.co.manifest_path.empty() && !o.compile_only)
             throw std::runtime_error("--emit-manifest requires -c!");
         o.co.lib_mode = o.compile_only;
 
-        if (o.verbose) std::cout << "[fab] lexing + parsing " << in_path << "\n";
-        int fid = add_source(in_path.string(), input);
+        if (o.verbose) std::cout << "[fab] lexing + parsing " << path_to_utf8(in_path) << "\n";
+        int fid = add_source(path_to_utf8(in_path), input);
 
         std::vector<std::string> builtin_defines = o.defines;
         builtin_defines.insert(builtin_defines.begin(), {"__FAB__=1", "__FAB_VERSION__=\"" VERSION "\""});
@@ -298,17 +302,17 @@ int main(int argc, char** argv)
 #else
         const std::string obj_ext = ".o",   exe_ext = "";
 #endif
-        std::string objFile = in_path.string() + obj_ext;
-        std::string exeFile = o.output.empty() ? stem.string() + exe_ext : o.output;
+        std::string objFile = path_to_utf8(in_path) + obj_ext;
+        std::string exeFile = o.output.empty() ? path_to_utf8(stem) + exe_ext : o.output;
 
-        fs::path out_path = o.output.empty() ? fs::path(objFile) : fs::path(o.output);
+        fs::path out_path = utf8_to_path(o.output.empty() ? objFile : o.output);
         bool archive_output = o.compile_only
             && (out_path.extension() == ".lib" || out_path.extension() == ".a");
 
         bool only_text = (o.emit_asm || o.emit_llvm) && !o.compile_only;
 
-        if (o.emit_llvm) o.co.ir_path  = (only_text && !o.emit_asm && !o.output.empty()) ? o.output : stem.string() + ".ll";
-        if (o.emit_asm)  o.co.asm_path = (only_text && !o.emit_llvm && !o.output.empty()) ? o.output : stem.string() + ".s";
+        if (o.emit_llvm) o.co.ir_path  = (only_text && !o.emit_asm && !o.output.empty()) ? o.output : path_to_utf8(stem) + ".ll";
+        if (o.emit_asm)  o.co.asm_path = (only_text && !o.emit_llvm && !o.output.empty()) ? o.output : path_to_utf8(stem) + ".s";
         o.co.skip_obj = only_text;
 
         if (o.compile_only)
@@ -317,7 +321,7 @@ int main(int argc, char** argv)
             {
                 fs::path tmp = out_path;
                 tmp.replace_extension(obj_ext);
-                objFile = tmp.string();
+                objFile = path_to_utf8(tmp);
             }
             else if (!o.output.empty())
             {
@@ -344,7 +348,18 @@ int main(int argc, char** argv)
             {
                 std::vector<std::string> ar_args;
 #ifdef _WIN32
-                ar_args = {(exe / "tools" / "lar.exe").string(), "r", o.output, objFile};
+                fs::path ar_path = exe / "tools" / "llvm-ar.exe";
+                std::error_code ar_ec;
+                if (fs::exists(ar_path, ar_ec) && !ar_ec)
+                    ar_args = {path_to_utf8(ar_path), "rcs", o.output, objFile};
+                else
+                {
+                    fs::path legacy_ar = exe / "tools" / "lar.exe";
+                    if (fs::exists(legacy_ar, ar_ec) && !ar_ec)
+                        ar_args = {path_to_utf8(legacy_ar), "r", o.output, objFile};
+                    else
+                        ar_args = {"llvm-ar.exe", "rcs", o.output, objFile};
+                }
 #else
                 ar_args = {"ar", "rcs", o.output, objFile};
 #endif
@@ -359,7 +374,7 @@ int main(int argc, char** argv)
                 if (!o.keep_obj)
                 {
                     std::error_code ec;
-                    fs::remove(objFile, ec);
+                    fs::remove(utf8_to_path(objFile), ec);
                 }
                 std::cout << "Success! Library: " << o.output << std::endl;
             }
@@ -378,42 +393,43 @@ int main(int argc, char** argv)
         std::vector<std::string> libm_files;
         for (auto& e : fs::directory_iterator(glib))
         {
-            auto n = e.path().filename().string();
+            auto n = path_to_utf8(e.path().filename());
             if (n.starts_with("libm") && n.ends_with(".a"))
-                libm_files.push_back(e.path().string());
+                libm_files.push_back(path_to_utf8(e.path()));
         }
         std::sort(libm_files.begin(), libm_files.end());
         if (libm_files.empty())
             throw std::runtime_error("libm*.a not found in tools/glibc! Install glibc-static.");
 
         link_args = {
-            (tl / "ld.lld").string(), "-static",
-            (glib / "crt1.o").string(), (glib / "crti.o").string(),
+            path_to_utf8(tl / "ld.lld"), "-static", "--gc-sections",
+            path_to_utf8(glib / "crt1.o"), path_to_utf8(glib / "crti.o"),
             objFile,
             "--start-group",
-            (exe / "lib" / "libfabstd.a").string(),
+            path_to_utf8(exe / "lib" / "libfabstd.a"),
         };
         for (auto& f : libm_files) link_args.push_back(f);
-        link_args.push_back((glib / "libc.a").string());
-        link_args.push_back((glib / "libgcc.a").string());
-        link_args.push_back((glib / "libgcc_eh.a").string());
+        link_args.push_back(path_to_utf8(glib / "libc.a"));
+        link_args.push_back(path_to_utf8(glib / "libgcc.a"));
+        link_args.push_back(path_to_utf8(glib / "libgcc_eh.a"));
         for (auto& f : libs) link_args.push_back(f);
         link_args.push_back("--end-group");
-        link_args.push_back((glib / "crtn.o").string());
+        link_args.push_back(path_to_utf8(glib / "crtn.o"));
         link_args.push_back("-o");
         link_args.push_back(exeFile);
         // GUI backend on Linux uses X11 via dlopen(), so no extra link lib needed.
 #else
         link_args = {
-            (tl / "lld-link.exe").string(),
-            (tl / "crt" / "crt2.o").string(),
-            (tl / "crt" / "crtbegin.o").string(),
+            path_to_utf8(tl / "lld-link.exe"),
+            "/OPT:REF",
+            path_to_utf8(tl / "crt" / "crt2.o"),
+            path_to_utf8(tl / "crt" / "crtbegin.o"),
             objFile,
-            (tl / "crt" / "crtend.o").string(),
+            path_to_utf8(tl / "crt" / "crtend.o"),
             "/out:" + exeFile,
             o.gui_subsystem ? "/subsystem:windows" : "/subsystem:console",
             "/entry:mainCRTStartup",
-            "/LIBPATH:" + (tl / "libs").string(),
+            "/LIBPATH:" + path_to_utf8(tl / "libs"),
             "libmingw32.a", "libmingwex.a", "libmsvcrt.a", "libkernel32.a", "libgcc.a",
         };
         std::string sdk_lib = find_windows_sdk_lib_dir();
@@ -428,7 +444,7 @@ int main(int argc, char** argv)
             link_args.push_back("libgdi32.a");
             link_args.push_back("libcomctl32.a");
         }
-        link_args.push_back("/LIBPATH:" + (exe / "lib").string());
+        link_args.push_back("/LIBPATH:" + path_to_utf8(exe / "lib"));
         link_args.push_back("fabstd.lib");
         for (auto& f : libs) link_args.push_back(f);
 #endif
@@ -443,13 +459,17 @@ int main(int argc, char** argv)
         if (code != 0)
             throw std::runtime_error("Link failed! Exit code: " + std::to_string(code));
 
-        if (!o.keep_obj) fs::remove(objFile);
+        if (!o.keep_obj)
+        {
+            std::error_code ec;
+            fs::remove(utf8_to_path(objFile), ec);
+        }
 
         std::cout << "Success! " << exeFile << std::endl;
 
         if (o.run)
         {
-            std::string run_path = fs::absolute(exeFile).string();
+            std::string run_path = path_to_utf8(fs::absolute(utf8_to_path(exeFile)));
             if (o.verbose) std::cout << "[fab] running " << run_path << "\n";
             int r = run_process({run_path});
             std::cout << "\n[fab] program exited with code " << r << std::endl;
@@ -470,3 +490,23 @@ int main(int argc, char** argv)
 
     return 0;
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** wargv)
+{
+    std::vector<std::string> args;
+    args.reserve((size_t)argc);
+    for (int i = 0; i < argc; ++i) args.push_back(wide_to_utf8(wargv[i] ? wargv[i] : L""));
+
+    std::vector<char*> argv8;
+    argv8.reserve(args.size() + 1);
+    for (auto& s : args) argv8.push_back(s.data());
+    argv8.push_back(nullptr);
+    return fab_main(argc, argv8.data());
+}
+#else
+int main(int argc, char** argv)
+{
+    return fab_main(argc, argv);
+}
+#endif

@@ -5,6 +5,7 @@
 #include "Preprocessor.h"
 
 #include "Token.h"
+#include "PathUtils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -201,14 +202,14 @@ namespace
                         std::error_code ec;
                         for (const auto& dir : {base_dir, exe_dir})
                         {
-                            fs::path cand = dir / fs::path(rel);
+                            fs::path cand = dir / utf8_to_path(rel);
                             ec.clear();
                             if (fs::exists(cand, ec) && !ec) { found = cand; break; }
                         }
                         if (!found.empty())
                         {
                             fs::path canon = fs::canonical(found, ec);
-                            if (!ec) out.push_back(canon.string());
+                            if (!ec) out.push_back(path_to_utf8(canon));
                         }
                     }
                     i = j;
@@ -855,7 +856,7 @@ PPSource Preprocessor::process_root(const std::string& src, int file_id,
 
     std::error_code ec;
     fs::path canon = fs::canonical(root_path, ec);
-    const std::string self = ec ? root_path.lexically_normal().string() : canon.string();
+    const std::string self = path_to_utf8(ec ? root_path.lexically_normal() : canon);
 
     visited_modules.insert(self);
     PPSource out = run_file(src, file_id, root_path.parent_path(), true);
@@ -868,7 +869,7 @@ PPSource Preprocessor::process_module(const std::filesystem::path& path, int& ou
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::path canon_path = fs::canonical(path, ec);
-    const std::string canonical = ec ? path.lexically_normal().string() : canon_path.string();
+    const std::string canonical = path_to_utf8(ec ? path.lexically_normal() : canon_path);
 
     auto it = module_cache.find(canonical);
     if (it != module_cache.end())
@@ -1004,7 +1005,7 @@ PPSource Preprocessor::run_file(const std::string& src, int file_id,
             for (const auto& canon : imports_to_load)
             {
                 namespace fs = std::filesystem;
-                const fs::path mpath(canon);
+                const fs::path mpath = utf8_to_path(canon);
                 std::ifstream stream(mpath);
                 std::stringstream buffer;
                 buffer << stream.rdbuf();

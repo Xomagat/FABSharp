@@ -29,7 +29,7 @@ struct CompileOptions
 {
     int  opt_level = 0;               // 0,1,2,3
     char size_opt  = 0;               // 's' или 'z' (перекрывает opt_level)
-    std::string cpu = "x86-64-v3";
+    std::string cpu = "native";
     std::string ir_path;              // не пусто -> записать .ll
     std::string asm_path;             // не пусто -> записать .s
     bool skip_obj = false;            // не писать объектный файл

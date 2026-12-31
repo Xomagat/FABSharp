@@ -18,6 +18,7 @@ public:
 
     void codegen(CodegenContext &context) const override
     {
+        if (context.builder.GetInsertBlock()->getTerminator()) return;
         if (expr)
         {
             if (expr->borrows_local(context))
