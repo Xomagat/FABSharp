@@ -1,1 +1,8 @@
-writeln "Hello, World!";
+use system;
+
+writeln "Hello, World!\b";
+writeln "Page 1\fPage 2";
+writeln "\B01001000 \B01100101 \B01101100 \B01101100 \B01101111";
+sleep(1);
+writeln "\o033[1F\o033[2K";
+writeln "Hello,\vWorld!";

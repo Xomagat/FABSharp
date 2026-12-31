@@ -148,6 +148,97 @@ std::vector<Token> Lexer::tokenize()
     return tokens;
 }
 
+void Lexer::append_escape(std::string& buffer, char& current)
+{
+    // current is the char after '\'
+    switch (current)
+    {
+    case '"':  current = next(); buffer.push_back('"');   return;
+    case '\'': current = next(); buffer.push_back('\'');  return;
+    case 'n':  current = next(); buffer.push_back('\n');  return;
+    case 'r':  current = next(); buffer.push_back('\r');  return;
+    case 't':  current = next(); buffer.push_back('\t');  return;
+    case '0':  current = next(); buffer.push_back('\0');  return;
+    case 'a':  current = next(); buffer.push_back('\a');  return;
+    case 'b':  current = next(); buffer.push_back('\b');  return;
+    case 'f':  current = next(); buffer.push_back('\f');  return;
+    case 'v':  current = next(); buffer.push_back('\v');  return;
+    case '\\': current = next(); buffer.push_back('\\');  return;
+    case 'x': case 'X':
+    {
+        auto hex = [&](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+            if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+            return -1;
+        };
+
+        char prefix = current;
+        char h1 = next(); // consume prefix, get first hex digit
+        int v1 = hex(h1);
+        if (v1 < 0)
+            error(std::string("Invalid \\") + prefix + " escape: expected hex digit");
+
+        int value = v1;
+        char h2 = next(); // consume first hex digit, get next char
+        int v2 = hex(h2);
+        if (v2 >= 0)
+        {
+            value = (v1 << 4) | v2;
+            current = next(); // consume second hex digit
+        }
+        else
+        {
+            current = h2;
+        }
+        buffer.push_back(static_cast<char>(value));
+        return;
+    }
+    case 'o': case 'O':
+    {
+        char prefix = current;
+        char d = next(); // consume prefix, get first octal digit
+        if (d < '0' || d > '7')
+            error(std::string("Invalid \\") + prefix + " escape: expected octal digit");
+
+        int value = d - '0';
+        for (int i = 0; i < 2; ++i)
+        {
+            char nd = peek(1);
+            if (nd < '0' || nd > '7') break;
+            int next_val = value * 8 + (nd - '0');
+            if (next_val > 255)
+                error(std::string("Invalid \\") + prefix + " escape: value out of range");
+            d = next();
+            value = next_val;
+        }
+        current = next(); // consume last octal digit
+        buffer.push_back(static_cast<char>(value));
+        return;
+    }
+    case 'B':
+    {
+        char d = next(); // consume 'B', get first binary digit
+        if (d != '0' && d != '1')
+            error("Invalid \\B escape: expected binary digit");
+
+        int value = d - '0';
+        for (int i = 0; i < 7; ++i)
+        {
+            char nd = peek(1);
+            if (nd != '0' && nd != '1') break;
+            d = next();
+            value = value * 2 + (nd - '0');
+        }
+        current = next(); // consume last binary digit
+        buffer.push_back(static_cast<char>(value));
+        return;
+    }
+    }
+
+    buffer.push_back('\\');
+}
+
 void Lexer::tokenize_word()
 {
     std::string buffer;
@@ -258,18 +349,7 @@ void Lexer::tokenize_fstring()
             if (current == '\\')
             {
                 current = next();
-                switch (current)
-                {
-                case '"': current = next(); buffer.push_back('"');   continue;
-                case '\'': current = next(); buffer.push_back('\''); continue;
-                case 'n': current = next(); buffer.push_back('\n');  continue;
-                case 'r': current = next(); buffer.push_back('\r');  continue;
-                case 't': current = next(); buffer.push_back('\t');  continue;
-                case '0': current = next(); buffer.push_back('\0');  continue;
-                case 'a': current = next(); buffer.push_back('\a');  continue;
-                case '\\': current = next(); buffer.push_back('\\'); continue;
-                }
-                buffer.push_back('\\');
+                append_escape(buffer, current);
                 continue;
             }
 
@@ -305,20 +385,7 @@ void Lexer::tokenize_string()
         if (current == '\\')
         {
             current = next();
-
-            switch (current)
-            {
-            case '"': current = next(); buffer.push_back('"');   continue;
-            case '\'': current = next(); buffer.push_back('\''); continue;
-            case 'n': current = next(); buffer.push_back('\n');  continue;
-            case 'r': current = next(); buffer.push_back('\r');  continue;
-            case 't': current = next(); buffer.push_back('\t');  continue;
-            case '0': current = next(); buffer.push_back('\0');  continue;
-            case 'a': current = next(); buffer.push_back('\a');  continue;
-            case '\\': current = next(); buffer.push_back('\\'); continue;
-            }
-
-            buffer.push_back('\\');
+            append_escape(buffer, current);
             continue;
         }
 
@@ -341,20 +408,7 @@ void Lexer::tokenize_char()
         if (current == '\\')
         {
             current = next();
-
-            switch (current)
-            {
-            case '"': current = next(); buffer.push_back('"');   continue;
-            case '\'': current = next(); buffer.push_back('\''); continue;
-            case 'n': current = next(); buffer.push_back('\n');  continue;
-            case 'r': current = next(); buffer.push_back('\r');  continue;
-            case 't': current = next(); buffer.push_back('\t');  continue;
-            case '0': current = next(); buffer.push_back('\0');  continue;
-            case 'a': current = next(); buffer.push_back('\a');  continue;
-            case '\\': current = next(); buffer.push_back('\\'); continue;
-            }
-
-            buffer.push_back('\\');
+            append_escape(buffer, current);
             continue;
         }
 

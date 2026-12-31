@@ -44,6 +44,7 @@ private:
     void tokenize_radix_number(int base, int s, int sc);
     void tokenize_comment();
     void tokenize_mcomment();
+    void append_escape(std::string& buffer, char& current);
 
 public:
     Lexer(std::string code, int file = -1);
