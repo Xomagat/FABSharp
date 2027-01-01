@@ -103,7 +103,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "iwr -useb https://raw.gi
 
 > Если PowerShell блокирует запуск локального `.ps1`, используйте запуск с `-ExecutionPolicy Bypass` (как в командах выше) или выполните `Unblock-File .\install.ps1`.
 
-По умолчанию установка идёт в `%USERPROFILE%\fab`. Путь можно изменить параметром `-InstallDir`:
+По умолчанию установка идёт в `%USERPROFILE%\fab`. Путь можно изменить параметром `-InstallDir`: (у меня заработало через powershell -NoProfile -ExecutionPolicy Bypass -Command "iwr -useb https://raw.githubusercontent.com/Xomagat/FABSharp/main/install.ps1 -OutFile $env:TEMP\install-fab.ps1; & $env:TEMP\install-fab.ps1 -InstallDir 'C:\fab'")
 
 ```powershell
 .\install.ps1 -InstallDir "C:\tools\fab"
