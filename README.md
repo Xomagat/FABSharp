@@ -89,15 +89,19 @@ define main() -> int
 
 ### Windows (PowerShell)
 
+Из клонированного репозитория:
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Можно запустить и без клонирования репозитория:
+Без клонирования (скачать и запустить инсталлер):
 
 ```powershell
-irm https://raw.githubusercontent.com/Xomagat/FABSharp/main/install.ps1 | iex
+powershell -NoProfile -ExecutionPolicy Bypass -Command "iwr -useb https://raw.githubusercontent.com/Xomagat/FABSharp/main/install.ps1 -OutFile $env:TEMP\install-fab.ps1; & $env:TEMP\install-fab.ps1"
 ```
+
+> Если PowerShell блокирует запуск локального `.ps1`, используйте запуск с `-ExecutionPolicy Bypass` (как в командах выше) или выполните `Unblock-File .\install.ps1`.
 
 По умолчанию установка идёт в `%USERPROFILE%\fab`. Путь можно изменить параметром `-InstallDir`:
 

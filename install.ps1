@@ -32,8 +32,60 @@ function Add-UserPathEntry([string]$Entry) {
     if (-not $inSession) { $env:Path = "$env:Path;$Entry" }
 }
 
+function Get-FabSourceRoot([string]$ExtractDir, [string]$ExeName) {
+    $exe = Get-ChildItem -Path $ExtractDir -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -ieq $ExeName } |
+        Sort-Object { $_.FullName.Length } |
+        Select-Object -First 1
+    if (-not $exe) {
+        throw "Could not find $ExeName inside the archive. The archive layout is unexpected."
+    }
+
+    # Prefer the shallowest directory that looks like a FAB# install root
+    # (contains the binary and lib/ or tools/).
+    $dir = $exe.Directory
+    while ($null -ne $dir) {
+        $hasExe = Test-Path (Join-Path $dir.FullName $ExeName)
+        $hasLib = Test-Path (Join-Path $dir.FullName 'lib')
+        $hasTools = Test-Path (Join-Path $dir.FullName 'tools')
+        if ($hasExe -and ($hasLib -or $hasTools)) { return $dir.FullName }
+        if ($dir.FullName -eq $ExtractDir) { break }
+        $parent = $dir.Parent
+        if ($null -eq $parent) { break }
+        $dir = $parent
+    }
+
+    # Fallback: use the directory containing the binary.
+    return $exe.Directory.FullName
+}
+
+function Copy-MissingInstallDir([string]$ExtractDir, [string]$InstallDir, [string]$Name) {
+    $dst = Join-Path $InstallDir $Name
+    if (Test-Path $dst) { return }
+
+    $src = Get-ChildItem -Path $ExtractDir -Recurse -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -ieq $Name } |
+        Sort-Object { $_.FullName.Length } |
+        Select-Object -First 1
+    if ($null -ne $src) {
+        Write-Host "[fab] Copying missing '$Name' from: $($src.FullName)"
+        New-Item -ItemType Directory -Force -Path $dst | Out-Null
+        Copy-Item -Path (Join-Path $src.FullName '*') -Destination $dst -Recurse -Force
+    }
+}
+
+# Ensure TLS 1.2 for GitHub downloads on Windows PowerShell 5.1
+try {
+    $protocols = [Net.ServicePointManager]::SecurityProtocol
+    if (($protocols -band [Net.SecurityProtocolType]::Tls12) -eq 0) {
+        [Net.ServicePointManager]::SecurityProtocol = $protocols -bor [Net.SecurityProtocolType]::Tls12
+    }
+} catch {
+    # Ignore on platforms where this enum is unavailable.
+}
+
 $url = "https://github.com/$Repo/releases/latest/download/$Asset"
-$tmpRoot = Join-Path $env:TEMP ("fab-install-" + [guid]::NewGuid().ToString('N'))
+$tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("fab-install-" + [guid]::NewGuid().ToString('N'))
 $zipPath = Join-Path $tmpRoot $Asset
 $extractDir = Join-Path $tmpRoot 'extract'
 
@@ -42,49 +94,54 @@ try {
     New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
 
     Write-Host "[fab] Downloading $url"
+    $prevProgress = $ProgressPreference
     try {
+        $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
     } catch {
-        throw "Failed to download $url. Make sure the latest release contains '$Asset'. $_"
+        throw "Failed to download $url. Make sure the latest release contains '$Asset'. $($_.Exception.Message)"
+    } finally {
+        $ProgressPreference = $prevProgress
+    }
+
+    if (-not (Test-Path -LiteralPath $zipPath)) {
+        throw "Download failed: file not found at $zipPath"
+    }
+    $zipSize = (Get-Item -LiteralPath $zipPath).Length
+    if ($zipSize -lt 1024) {
+        throw "Downloaded file is too small ($zipSize bytes). The release asset '$Asset' may be missing or the download URL is wrong: $url"
     }
 
     Write-Host "[fab] Extracting archive"
-    Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
-
-    $fabExe = Get-ChildItem -Path $extractDir -Recurse -File -Filter 'fab.exe' |
-        Where-Object { $_.Name -ieq 'fab.exe' } |
-        Select-Object -First 1
-    if (-not $fabExe) {
-        throw "Could not find fab.exe inside the archive. The archive layout is unexpected."
+    try {
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+    } catch {
+        throw "Failed to extract '$zipPath'. The downloaded file may not be a valid zip archive. $($_.Exception.Message)"
     }
 
-    $srcDir = $fabExe.Directory.FullName
-    $srcRoot = $srcDir
-    # If archive contains a single top-level folder with fab.exe inside it, use that folder.
-    $topItems = @(Get-ChildItem -Path $extractDir -Force)
-    if ($topItems.Count -eq 1 -and $topItems[0].PSIsContainer) {
-        $candidateExe = Join-Path $topItems[0].FullName 'fab.exe'
-        if (Test-Path $candidateExe) { $srcRoot = $topItems[0].FullName }
+    $srcRoot = Get-FabSourceRoot -ExtractDir $extractDir -ExeName 'fab.exe'
+    Write-Host "[fab] Found install files in: $srcRoot"
+
+    $parent = Split-Path -Parent $InstallDir
+    if (-not [string]::IsNullOrEmpty($parent) -and -not (Test-Path $parent)) {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
     }
 
     if (Test-Path $InstallDir) {
         Write-Host "[fab] Removing existing installation: $InstallDir"
-        Remove-Item -Recurse -Force -Path $InstallDir
+        Remove-Item -LiteralPath $InstallDir -Recurse -Force
     }
 
     Write-Host "[fab] Installing to $InstallDir"
-    New-Item -ItemType Directory -Force -Path (Split-Path $InstallDir -Parent) | Out-Null
-    Copy-Item -Recurse -Force -Path $srcRoot -Destination $InstallDir
+    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+    Copy-Item -Path (Join-Path $srcRoot '*') -Destination $InstallDir -Recurse -Force
+
+    # Some archives may place lib/tools in a different location than fab.exe; recover them.
+    Copy-MissingInstallDir -ExtractDir $extractDir -InstallDir $InstallDir -Name 'lib'
+    Copy-MissingInstallDir -ExtractDir $extractDir -InstallDir $InstallDir -Name 'tools'
 
     $installedExe = Join-Path $InstallDir 'fab.exe'
     if (-not (Test-Path $installedExe)) {
-        # fallback: copy the detected directory contents
-        if (Test-Path $InstallDir) { Remove-Item -Recurse -Force -Path $InstallDir }
-        New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-        Copy-Item -Recurse -Force -Path (Join-Path $srcDir '*') -Destination $InstallDir
-    }
-
-    if (-not (Test-Path (Join-Path $InstallDir 'fab.exe'))) {
         throw "Installation finished copying files, but fab.exe was not found in $InstallDir."
     }
 
@@ -93,15 +150,20 @@ try {
     if (Test-Path $toolsDir) {
         Add-UserPathEntry -Entry $toolsDir
     } else {
-        Write-Host "[fab] Warning: tools folder was not found at $toolsDir"
+        Write-Host "[fab] Warning: tools folder was not found at $toolsDir. The compiler may not be able to link programs."
+    }
+
+    $libDir = Join-Path $InstallDir 'lib'
+    if (-not (Test-Path $libDir)) {
+        Write-Host "[fab] Warning: lib folder was not found at $libDir. The compiler may not find the standard library."
     }
 
     Write-Host ""
-    Write-Host "[fab] FAB# installed successfully."
+    Write-Host "[fab] FAB# installed successfully to $InstallDir"
     Write-Host "[fab] Open a new terminal, then run: fab --version"
 }
 finally {
     if (Test-Path $tmpRoot) {
-        Remove-Item -Recurse -Force -Path $tmpRoot -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

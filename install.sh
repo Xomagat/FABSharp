@@ -50,23 +50,32 @@ fi
 info "Extracting archive"
 unzip -q "$zip_path" -d "$extract_dir"
 
-fab_bin="$(find "$extract_dir" -type f -name 'fab' | head -n 1 || true)"
+fab_bin="$(find "$extract_dir" -type f \( -name 'fab' -o -name 'fab.exe' \) -print -quit 2>/dev/null || true)"
 if [ -z "$fab_bin" ]; then
   err "Could not find the 'fab' binary inside the archive. The archive layout is unexpected."
+  err "Archive contents:"
+  find "$extract_dir" -maxdepth 3 -print >&2 || true
   exit 1
 fi
 
-src_dir="$(dirname "$fab_bin")"
-src_root="$src_dir"
-
-# If the archive has a single top-level directory that contains fab, install that directory.
-top_count="$(find "$extract_dir" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
-if [ "$top_count" = "1" ]; then
-  only_top="$(find "$extract_dir" -mindepth 1 -maxdepth 1 | head -n 1)"
-  if [ -d "$only_top" ] && [ -f "$only_top/fab" ]; then
-    src_root="$only_top"
+# Prefer the shallowest directory that looks like a FAB# install root.
+src_root=""
+dir="$(dirname "$fab_bin")"
+while [ -n "$dir" ] && [ "$dir" != "/" ]; do
+  if [ -f "$dir/fab" ] || [ -f "$dir/fab.exe" ]; then
+    if [ -d "$dir/lib" ] || [ -d "$dir/tools" ]; then
+      src_root="$dir"
+      break
+    fi
   fi
+  [ "$dir" = "$extract_dir" ] && break
+  dir="$(dirname "$dir")"
+done
+if [ -z "$src_root" ]; then
+  src_root="$(dirname "$fab_bin")"
 fi
+
+info "Found install files in: $src_root"
 
 if [ -e "$INSTALL_DIR" ]; then
   info "Removing existing installation: $INSTALL_DIR"
@@ -75,23 +84,19 @@ fi
 
 info "Installing to $INSTALL_DIR"
 mkdir -p "$(dirname "$INSTALL_DIR")"
-cp -R "$src_root" "$INSTALL_DIR"
+mkdir -p "$INSTALL_DIR"
+cp -R "$src_root"/. "$INSTALL_DIR"/
 
-# Fallback if the detected root didn't contain fab at top level
-if [ ! -f "$INSTALL_DIR/fab" ]; then
-  rm -rf "$INSTALL_DIR"
-  mkdir -p "$INSTALL_DIR"
-  cp -R "$src_dir"/. "$INSTALL_DIR"/
-fi
-
-if [ ! -f "$INSTALL_DIR/fab" ]; then
+if [ ! -f "$INSTALL_DIR/fab" ] && [ ! -f "$INSTALL_DIR/fab.exe" ]; then
   err "Installation finished copying files, but 'fab' was not found in $INSTALL_DIR."
   exit 1
 fi
 
-chmod +x "$INSTALL_DIR/fab" || true
+if [ -f "$INSTALL_DIR/fab" ]; then
+  chmod +x "$INSTALL_DIR/fab" || true
+fi
 if [ -d "$INSTALL_DIR/tools" ]; then
-  find "$INSTALL_DIR/tools" -type f -exec chmod +x {} \; 2>/dev/null || true
+  find "$INSTALL_DIR/tools" -type f \( -name 'fab-*' -o -name 'lld*' -o -name '*.sh' \) -exec chmod +x {} \; 2>/dev/null || true
 fi
 
 add_path_block() {
@@ -99,18 +104,7 @@ add_path_block() {
   local block_start="# >>> fabsharp >>>"
   local block_end="# <<< fabsharp <<<"
   local block
-  block=$(cat <<'BLOCK'
-# >>> fabsharp >>>
-# FAB# compiler
-if [ -d "$HOME/fab" ]; then
-  export PATH="$HOME/fab:$HOME/fab/tools:$PATH"
-fi
-# <<< fabsharp <<<
-BLOCK
-)
-  # Replace $HOME literal in block with actual install dir for non-default installs
-  if [ "$INSTALL_DIR" != "$HOME/fab" ]; then
-    block=$(cat <<BLOCK
+  block=$(cat <<BLOCK
 # >>> fabsharp >>>
 # FAB# compiler
 if [ -d "$INSTALL_DIR" ]; then
@@ -119,11 +113,9 @@ fi
 # <<< fabsharp <<<
 BLOCK
 )
-  fi
 
   touch "$rc_file"
   if grep -Fq "$block_start" "$rc_file"; then
-    # Replace existing block
     local tmp_file
     tmp_file="$(mktemp "${TMPDIR:-/tmp}/fabrc.XXXXXX")"
     awk -v start="$block_start" -v end="$block_end" -v repl="$block" '
@@ -134,14 +126,11 @@ BLOCK
     mv "$tmp_file" "$rc_file"
     info "Updated PATH block in $rc_file"
   else
-    {
-      printf '\n%s\n' "$block"
-    } >> "$rc_file"
+    printf '\n%s\n' "$block" >> "$rc_file"
     info "Added PATH block to $rc_file"
   fi
 }
 
-# Pick shell rc files to update.
 updated_any=0
 for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
   if [ -f "$rc" ] || [ "$rc" = "$HOME/.profile" ]; then
@@ -150,7 +139,6 @@ for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
   fi
 done
 
-# fish support
 fish_conf="$HOME/.config/fish/conf.d/fabsharp.fish"
 if command -v fish >/dev/null 2>&1 || [ -d "$HOME/.config/fish" ]; then
   mkdir -p "$(dirname "$fish_conf")"
@@ -170,9 +158,15 @@ if [ "$updated_any" = "0" ]; then
   info "  $INSTALL_DIR/tools"
 fi
 
-# Make it available in the current shell session (best effort)
 export PATH="$INSTALL_DIR:$INSTALL_DIR/tools:$PATH"
 
+if [ ! -d "$INSTALL_DIR/tools" ]; then
+  info "Warning: tools folder was not found at $INSTALL_DIR/tools. The compiler may not be able to link programs."
+fi
+if [ ! -d "$INSTALL_DIR/lib" ]; then
+  info "Warning: lib folder was not found at $INSTALL_DIR/lib. The compiler may not find the standard library."
+fi
+
 info ""
-info "FAB# installed successfully."
+info "FAB# installed successfully to $INSTALL_DIR"
 info "Open a new terminal (or 'source ~/.profile'), then run: fab --version"
