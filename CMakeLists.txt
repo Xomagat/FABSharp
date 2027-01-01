@@ -23,16 +23,6 @@ if (NOT WIN32)
     endforeach()
 endif()
 
-foreach(t zstd::libzstd_shared zstd::libzstd_static)
-    if (TARGET ${t})
-        set_target_properties(${t} PROPERTIES
-                IMPORTED_LOCATION "${ZSTD_STATIC}"
-                IMPORTED_LOCATION_NONE "${ZSTD_STATIC}"
-                IMPORTED_LOCATION_DEBUG "${ZSTD_STATIC}"
-                IMPORTED_LOCATION_RELEASE "${ZSTD_STATIC}")
-    endif()
-endforeach()
-
 include_directories(${LLVM_INCLUDE_DIRS})
 add_definitions(${LLVM_DEFINITIONS})
 

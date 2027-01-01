@@ -1,15 +1,16 @@
 # FAB#
 
-*Programming language documentation · version 0.5*
+*Programming language documentation · version 0.6*
 
 > [!WARNING]
-> FAB# is under active development. In version 0.5, the syntax and feature set may still change, so check the documentation when you update the compiler.
+> FAB# is under active development. In version 0.6, the syntax and feature set may still change, so check the documentation when you update the compiler.
 
 ## Contents
 
 - [Getting started](#getting-started)
 - [Quick start](#quick-start)
 - [Output](#output)
+- [Preprocessor](#preprocessor)
 - [Variables and types](#variables-and-types)
 - [Operators](#operators)
 - [Conditionals](#conditionals)
@@ -19,7 +20,10 @@
 - [Type methods](#type-methods)
 - [Lists](#lists)
 - [Dictionaries](#dictionaries)
+- [Sets](#sets)
 - [Classes](#classes)
+- [Interfaces and templates](#interfaces-and-templates)
+- [Pointers and references](#pointers-and-references)
 - [Namespaces](#namespaces)
 - [Runtime errors](#runtime-errors)
 - [Libraries and modules](#libraries-and-modules)
@@ -40,7 +44,7 @@ The idea is simple: as little ceremony as possible. No mandatory headers or "mag
 | What | How |
 |---|---|
 | File extension | `.fab` |
-| Language version | 0.5 |
+| Language version | 0.6 |
 | Platforms | Windows and Linux (x86-64) |
 | Compilation result | a standalone executable file |
 | Entry point | the `main` function or code right in the file |
@@ -49,7 +53,7 @@ The idea is simple: as little ceremony as possible. No mandatory headers or "mag
 | Comments | `// line` and `/* block */` |
 
 > [!NOTE]
-> **What's new in 0.5:** `try` / `catch` / `finally` with typed `catch (T e)`, `struct` value types, `enum`, `protected` visibility, explicit conversions `cast<type>(x)`, `await` for thread results, unsigned integer types `un int` / `un short` / `un long`, the conditional operator `a ? b : c`, printing objects via `to_str()`, base prefixes `0x` / `0b` / `0o` for numbers, and new libraries `convert`, `json`, `path`. See the full list in [Version history](#version-history).
+> **What's new in 0.6:** preprocessor (`#define`, `#if`, `#ifdef`, etc.), interfaces and `is`, user-defined templates (generics), `switch` / `case` / `default`, `abstract` / `override`, `native define` and external libraries, extended escape sequences (`\b`, `\f`, `\v`, `\x`, `\o`, `\B`), and the `net`, `gui`, `process` libraries. See the full list in [Version history](#version-history).
 
 ## Quick start
 
@@ -78,13 +82,18 @@ fab [options] file.fab
 | `-o <file>` | output file name |
 | `-O0` `-O1` `-O2` `-O3` | optimization level (default is `-O0`) |
 | `-Os`, `-Oz` | optimize for size |
-| `-c` | compile to an object file only, without linking |
+| `-c` | compile to an object file only, without linking; with `-o name.lib` / `-o name.a`, creates a static library archive |
 | `-S` | save assembly (`.s`) |
 | `--emit-llvm` | save LLVM IR (`.ll`) |
 | `--check` | check syntax only |
 | `-r`, `--run` | run the program after building and show its exit code |
 | `--keep-obj` | keep the object file after linking |
 | `--cpu=<name>` | target CPU (default `native`; pass `--cpu=x86-64` for a portable binary) |
+| `--lib=<file>` | add a `.obj`/`.lib`/`.a` file to the link (used with `native define`) |
+| `--MFT=<file>` | load an external `.manifest` for `use` |
+| `-DNAME[=value]`, `-D NAME[=value]` | define a preprocessor macro (default value: `1`) |
+| `-UNAME`, `-U NAME` | undefine a preprocessor macro |
+| `--emit-manifest=<file>` | write a manifest of exported functions (requires `-c`; symbols match the emitted object file) |
 | `-V`, `--verbose` | show build stages |
 
 For example, `fab -r hello.fab` builds and immediately runs the program, while `fab --check hello.fab` quickly checks whether the syntax has any errors.
@@ -161,21 +170,29 @@ Rules:
 - inside `{ }` there can be any expression, including a function or method call and a string in quotes;
 - to print a brace itself, double it: `{{` and `}}`;
 - strings, numbers, `bool`, `char`, `enum` values, as well as `date`, `time`, `strbuf`, and class objects with `to_str() -> string` can be interpolated; lists and dictionaries cannot (use `join()`);
-- regular escape sequences (`\n`, `\t`, `\"`) work inside templates;
+- regular escape sequences (`\n`, `\t`, `\"`, `\x41`, etc.) work inside templates;
 - a template can be used anywhere a string is needed: `string s = $"x = {x}";`.
 
 ### Escape sequences in strings and characters
 
 | Notation | Meaning |
 |---|---|
-| `\n` | line feed |
-| `\t` | tab |
-| `\r` | carriage return |
-| `\0` | null character |
-| `\a` | beep |
+| `\n` | line feed (`0x0A`) |
+| `\t` | tab (`0x09`) |
+| `\r` | carriage return (`0x0D`) |
+| `\0` | null character (`0x00`) |
+| `\a` | beep (`0x07`) |
+| `\b` | backspace (`0x08`) |
+| `\f` | form feed (`0x0C`) |
+| `\v` | vertical tab (`0x0B`) |
 | `\"` | a quote inside a string |
 | `\'` | an apostrophe inside a character |
 | `\\` | a backslash |
+| `\xHH` / `\XHH` | byte from 1–2 hexadecimal digits, e.g. `\x1B` or `\X7F` |
+| `\oNNN` / `\ONNN` | byte from 1–3 octal digits (`0`–`7`, value <= 255), e.g. `\o101` = `'A'` |
+| `\BXXXXXXXX` | byte from 1–8 binary digits, e.g. `\B01000001` = `'A'` |
+
+An unknown `\` followed by an ordinary character stays as is (e.g. `\q` prints `\q`). Invalid `\x`, `\o` / `\O`, and `\B` escapes (no digit after the prefix or a value outside the byte range) produce a compile-time error.
 
 Several string literals in a row are concatenated into one, even if they are on different lines. This is handy for long text:
 
@@ -197,6 +214,40 @@ Anything the compiler doesn't need to know can be hidden in a comment:
    as many lines as you like
 */
 writeln "Comments don't interfere with code";
+```
+
+## Preprocessor
+
+Before lexing, the source goes through a preprocessor. It expands macros and can conditionally include or exclude parts of the program. Directives start with `#` at the beginning of a line.
+
+| Directive | What it does |
+|---|---|
+| `#define NAME body` | define a macro (if `body` is omitted, its value is `1`) |
+| `#define NAME(a, b) body` | macro with parameters; supports `...` and `__VA_ARGS__` |
+| `#undef NAME` | remove a macro |
+| `#ifdef NAME`, `#ifndef NAME` | include a block if a macro is defined / not defined |
+| `#if expr`, `#elif expr`, `#else`, `#endif` | conditional compilation; `expr` is a C-like integer expression supporting `defined(NAME)` |
+| `#error text` | trigger a compile-time error |
+
+Example:
+
+```cpp
+#define GREETING "Hello"
+
+#ifdef _win32
+#define OS_NAME "Windows"
+#elif defined(_linux)
+#define OS_NAME "Linux"
+#else
+#define OS_NAME "other OS"
+#endif
+
+writeln $"{GREETING}, {OS_NAME}!";
+```
+
+Macros can also be set from the command line with `-DNAME[=value]` and `-UNAME`. Always defined: `__FAB__=1`, `__FAB_VERSION__="0.6"`, plus the platform macro `_win32` / `_win64` or `_linux`.
+
+In a function-like macro body, `#param` turns an argument into a string literal, and `##` joins adjacent tokens without whitespace. Expansion happens before compilation, so macros work both in expressions and in type names.
 
 ## Variables and types
 
@@ -216,10 +267,11 @@ A variable is a little box with a name that holds a value. The type of the box i
 | `string` | — | text | `string name = "FAB#";` |
 | `list<T>` | — | a list of values of type `T` | `list<int> nums = [1, 2, 3];` |
 | `dict<K,V>` | — | a "key → value" dictionary | `dict<string, int> ages = {"Anna": 20};` |
+| `set<T>` | — | a set of unique values (see [Sets](#sets)) | `set<int> ids = {1, 2, 3};` |
 | `auto` | — | the type is taken from the value on the right | `auto n = 5;` |
 | `void` | — | "nothing": only as a function return type | `define f() -> void` |
 
-Besides these, there are types you declare yourself ([classes](#classes), [structures](#structures-struct), [enums](#enumerations-enum)) and library types: `file` from `io`, `date` and `time` from `date`, `strbuf` from `strbuf`, `thread` and `mutex` from `thread`, `json` from `json`, `radixnum` / `hex` / `oct` / `bin` from `convert`, `fileinfo` / `tempdir` from `path` (see [Libraries](#libraries-and-modules)).
+Besides these, there are types you declare yourself ([classes](#classes), [structures](#structures-struct), [enums](#enumerations-enum)) and library types: `file` from `io`, `date` and `time` from `date`, `strbuf` from `strbuf`, `thread` and `mutex` from `thread`, `json` from `json`, `radixnum` / `hex` / `oct` / `bin` from `convert`, `fileinfo` / `tempdir` from `path`, `socket` from `net`, `process` from `process`, `gui::Window` and others from `gui` (see [Libraries](#libraries-and-modules)).
 
 ### Declaration and assignment
 
@@ -543,6 +595,23 @@ string grade = score >= 90 ? "A"
              : score >= 60 ? "B"
              : "C";
 ```
+
+### switch
+
+`switch` compares an integer value against constant `case` labels and runs the matching branch. The optional `default` branch runs when no `case` matches.
+
+```cpp
+switch day
+{
+    case 1: writeln "Monday";
+    case 2: writeln "Tuesday";
+    default: writeln "another day";
+}
+```
+
+- `case` labels must be integer constants; a single statement follows the colon (wrap multiple statements in `{ ... }`).
+- There is no fallthrough into the next branch: the branch ends after its statement. `break` inside a branch exits the `switch` early.
+- A duplicate `default` is a compile-time error.
 
 ## Loops
 
@@ -1050,6 +1119,31 @@ for (int i = 0; i < ages.length(); i++)
 | `keys()`, `values()` | `list<K>` / `list<V>` | lists of keys and values |
 | `copy()` | `dict<K,V>` | an independent copy |
 
+## Sets
+
+`set<T>` stores unique values. Supported element types are `int`, `long`, `short`, `char`, and `string`. A `{...}` literal needs the variable's type:
+
+```cpp
+set<int> ids = {1, 2, 2, 3};   // holds 1, 2, 3
+ids.add(4);                    // true, wasn't there
+writeln ids.contains(2);       // true
+writeln ids.length();          // 4
+```
+
+### Set methods
+
+| Method | Result | What it does |
+|---|---|---|
+| `add(x)` | `bool` | adds an element; `false` if it was already present |
+| `remove(x)` | `bool` | removes an element; `true` if it was present |
+| `clear()` | — | empties the set |
+| `extend(other)` | — | adds all elements of another `set<T>` |
+| `contains(x)` | `bool` | is the element there? |
+| `length()`, `empty()`, `capacity()` | `int` / `bool` | size |
+| `reserve(n)` | — | preallocates room for `n` elements |
+| `values()` | `list<T>` | a list of the elements |
+| `copy()` | `set<T>` | an independent copy |
+
 ## Classes
 
 A class bundles data (fields) and actions over it (methods). Objects are created from a class.
@@ -1217,7 +1311,7 @@ Methods, like functions, can be overloaded by argument types. The argument types
 If you call a method or access a field on a variable whose value is `null`, the program prints the message `Null reference: ...` and exits with code 1.
 
 > [!NOTE]
-> A class object can be printed with `writeln` / `write` and interpolated into `$"..."` only if the class defines a public `define to_str() -> string`; otherwise `Cannot print an object of class 'X': add 'define to_str() -> string' to the class`. Comparing variables to `null` with `==` isn't supported yet either.
+> A class object can be printed with `writeln` / `write` and interpolated into `$"..."` only if the class defines a public `define to_str() -> string`; otherwise `Cannot print an object of class 'X': add 'define to_str() -> string' to the class`. An object or pointer can be compared with `null` using `==` / `!=`; use `is` to check its type.
 
 ### Structures (struct)
 
@@ -1264,6 +1358,91 @@ Color c2 = cast<Color>(n); // back to enum
 - an enum is its own type; converting to/from another type needs `cast<...>` (`Cannot convert 'X' to 'Y': use cast<Y>(...)`; `Cannot cast string to enum 'X'`);
 - printing an enum prints the member name (`<?>` if the value doesn't match any member); `writeln`, f-strings and `to_str()` work;
 - enums can be nested in namespaces; no methods on enums.
+
+## Interfaces and templates
+
+### Interfaces
+
+An `interface` declares method signatures without implementations. A class can implement several interfaces by listing them after `:` (a base class may come first, and must be first). Interface methods are implemented in the class with `override`, and runtime type checks use `is`:
+
+```cpp
+interface Drawable
+{
+    define draw() -> string;
+}
+
+class Button : Drawable
+{
+public:
+    override define draw() -> string
+    {
+        return "[OK]";
+    }
+}
+
+Drawable d = new Button();
+if d is Button
+{
+    writeln d.draw();   // [OK]
+}
+```
+
+- an interface body may only contain signatures `define name(...) -> type;` with no body and no default argument values;
+- interfaces can inherit other interfaces: `interface IButton : Drawable`; cyclic inheritance is rejected;
+- `abstract class` and `abstract define name(...);` declare abstract methods that subclasses must implement;
+- `is` checks a class, interface, or library type at runtime (always `false` for `null`); for ordinary types it checks exact type equality;
+- an object can be assigned to an interface it implements, and calling a method through the interface dispatches virtually.
+
+### Templates (generics)
+
+Classes, structs, interfaces, and functions can be parameterized by types:
+
+```cpp
+class Box<T>
+{
+public:
+    T value;
+
+    Box(T v)
+    {
+        this.value = v;
+    }
+
+    define get() -> T { return this.value; }
+}
+
+struct Pair<A, B>
+{
+    A first;
+    B second;
+}
+
+define identity<T>(T x) -> T { return x; }
+
+Box<int> box = new Box<int>(42);
+writeln box.get();                  // 42
+Pair<string, int> p = Pair<string, int>("age", 20);
+writeln identity<int>(7);           // 7
+```
+
+- concrete instances are generated on first use (`Box<int>`, `Pair<string, int>`), substituting the type arguments into fields, methods, and signatures;
+- interface methods cannot be generic; class and struct templates work together with inheritance.
+
+## Pointers and references
+
+Type positions support the `*` (pointer) and `&` (reference) suffixes, including `const T*` and `const T&` (the `const` qualifier applies to the pointed-to value, not the variable itself):
+
+```cpp
+int x = 10;
+int* p = &x;
+*p = 20;
+writeln x;              // 20
+writeln p == null;      // false
+```
+
+- `&x` takes the address of a variable, `*p` dereferences a pointer (for reading and writing);
+- dereferencing `null` raises the runtime error `Null pointer dereference`;
+- `x == null` / `x != null` work for pointers and class objects; other values cannot be compared with `null` (`'null' can only be compared with a pointer or an object`).
 
 ## Namespaces
 
@@ -1415,6 +1594,9 @@ Available libraries:
 | `convert` | numeric bases (`hex` / `oct` / `bin` / `radixnum`), parsing with fallback, Base64, Roman numerals, human-readable sizes |
 | `json` | JSON parse / build / query / serialize (`json` type) |
 | `path` | path manipulation, filesystem, `fileinfo`, `tempdir` |
+| `net` | networking: DNS, TCP/UDP sockets (the `socket` type) |
+| `gui` | windowed GUI (types `gui::Window`, `gui::Button`, etc.) |
+| `process` | process management and stdio streams (the `process` type) |
 
 You can include several: `use io; use system;`.
 
@@ -1984,6 +2166,85 @@ if (fi.exists()) { writeln fi.size(); }
 delete fi;
 ```
 
+### net
+
+Networking: DNS, TCP client/server, and UDP. `use net;`; the socket type is `socket` (free with `delete`).
+
+- Initialization and diagnostics: `net_init()`, `net_shutdown()`, `net_is_ready()`, `net_last_error()`, `net_error_code()`, `net_clear_error()`.
+- DNS: `resolve(host)`, `resolve_all(host)`, `net_is_ip(s)`, `net_hostname()`.
+- Creation: `tcp_connect(host, port[, timeout_ms])`, `tcp_listen([host,] port[, backlog])`, `udp_open()`, `udp_open6()`.
+- `socket` methods: `bind`, `listen`, `accept`, `connect`, `send`, `send_all`, `send_line`, `recv`, `recv_line`, `recv_all`, `send_to`, `recv_from`, `close`, `shutdown`, `set_timeout`, `set_nodelay`, `set_reuse`, `set_blocking`, `is_open`, `eof`, `is_tcp`, `is_udp`, `fd`, `address`, `port`, `peer`, `last_peer`.
+
+```cpp
+use net;
+
+if net_init()
+{
+    socket s = tcp_connect("example.com", 80);
+    if s != null
+    {
+        s.send_all("GET / HTTP/1.0\r\nHost: example.com\r\n\r\n");
+        writeln s.recv(1024);
+        delete s;
+    }
+    net_shutdown();
+}
+```
+
+### gui
+
+Windowed GUI on Windows (Win32) and Linux (X11 via `dlopen`). `use gui;`; types live in the `gui` namespace: `gui::Window`, `gui::Label`, `gui::Button`, `gui::TextBox`, `gui::CheckBox`, `gui::Radio`, `gui::ComboBox`, `gui::ListBox`, `gui::ProgressBar`, `gui::Slider`, `gui::Panel`, `gui::Canvas`.
+
+- The top-level directive `no_console(true);` (or `gui::no_console(true);`) builds a Windows program without a console window (`/subsystem:windows`); console output is enabled by default.
+- `poll()` pumps window events; each widget has `attach(window)`, and a window has `show()`, `hide()`, `close()`, `set_size()`, `set_position()`, `center()`, `redraw()`, `update()`, and other methods; free objects with `delete`.
+- Properties are accessed like fields: `win.title`, `win.width`, `win.height`, `btn.text`, `chk.checked`, etc.
+- Color constants: `black`, `white`, `red`, `green`, `blue`, `yellow`, `cyan`, `magenta`; `center_x` / `center_y` for centering a window.
+
+```cpp
+use gui;
+
+no_console(true);
+
+gui::Window win = gui::Window();
+win.title = "Hello";
+win.set_size(400, 300);
+win.center();
+win.show();
+
+gui::Button btn = gui::Button();
+btn.text = "Click me";
+btn.attach(win);
+
+while (!win.closed)
+{
+    poll();
+    if (btn.clicked) { break; }
+}
+
+delete btn;
+delete win;
+```
+
+### process
+
+Process management: launching, queries, priorities, and stdin/stdout/stderr. `use process;`; the type is `process` (free with `delete`).
+
+- Creation and static methods: `process()` (with optional `file_name`, `arguments`, `working_directory`), `process.start(file, arguments="")`, `process.get_current()`, `process.get_by_id(id)`, `process.get_all()`, `process.get_by_name(name)`, `process.get_current_id()`, `process.is_running(id)`, `process.priority_name(priority)`, `process.error()`, `process.error_code()`, `process.clear_error()`, `process.free_all(list)`.
+- Instance methods: `start`, `wait(timeout_ms=-1)`, `wait_for_exit`, `kill(code=1)`, `terminate`, `signal`, `refresh`, `detach`, `poll(timeout_ms=0)`, `diagnostics`, `to_str`, `clear_error`, `set_env`, `unset_env`, `clear_env`, `set_stdin_file`, `set_stdout_file`, `set_stderr_file`, `read_stdout`, `read_stdout_line`, `read_stderr`, `read_stderr_line`, `read_all_output`, `read_all_error`, `combined_output`, `write_stdin`, `write_stdin_line`, `close_stdin`.
+- Properties (field-like access): `file_name`, `arguments`, `working_directory`, `command_line`, `name`, `path`, `id`, `state`, `is_running`, `has_exited`, `exit_code`, `last_error`, `priority`, `nice`, `cpu_usage`, `thread_count`, `stdout_eof`, `stderr_eof`, and more.
+- Constants: `PRIORITY_*`, `STATE_*` (`STATE_NEW`, `STATE_RUNNING`, `STATE_EXITED`, `STATE_UNKNOWN`), and the `POLL_STDOUT`, `POLL_STDERR`, `POLL_EXIT` flags.
+
+### Your own libraries (native define)
+
+To call an external C-compatible symbol from FAB#, declare it like this:
+
+```cpp
+native define puts(string s) -> int = "puts";
+puts("hello from C");
+```
+
+If `= "symbol"` is omitted, the function's own name is used as the symbol. `native define` works with `--lib=<file>` (adds a `.obj` / `.lib` / `.a` to the link). To build your own library: `fab -c -o mylib.lib mylib.fab --emit-manifest=mylib.manifest`; then use `--MFT=mylib.manifest` or `--lib=mylib.lib` (a manifest can also be found by name in `lib/` next to the compiler for `use mylib;`).
+
 ### Including your own file
 
 A large program can be spread across files. To pull in another `.fab` file, give the path in quotes:
@@ -2109,12 +2370,14 @@ Here one program uses a `for` loop, a chain of `else if`, the remainder of divis
 | Input | `input_in x;` |
 | List | `list<int> a = [1, 2, 3];` |
 | Dictionary | `dict<string, int> d = {"a": 1};` |
+| Set | `set<int> s = {1, 2, 3};` |
 | List element / string character | `a[0]`, `s[0]`, `a[0] = 5;` |
 | Dictionary value | `d["a"]`, `d.get("a")`, `d["a"] = 2;` |
 | Method | `value.method(arguments)` |
 | Number into a string | `n.to_str()` or `$"{n}"` |
 | Condition | `if a > b { ... } else { ... }` |
 | Chain of conditions | `else if ... { ... }` |
+| Switch on a value | `switch x { case 1: ...; default: ...; }` |
 | while loop | `while (condition) { ... }` |
 | do-while loop | `do { ... } while (condition);` |
 | for loop | `for (int i = 0; i < n; i++) { ... }` |
@@ -2127,8 +2390,11 @@ Here one program uses a `for` loop, a chain of `else if`, the remainder of divis
 | Stop the program | `throw "message";` |
 | Class | `class A { public: int x; A(int v) { this.x = v; } }` |
 | Inheritance | `class B : A { ... }` |
+| Interface and type check | `interface I { define f() -> int; }`, `x is I` |
+| Template | `class Box<T> { ... }`, `Box<int>` |
 | Create / delete an object | `A a = new A(1);` / `delete a;` |
 | Static call | `Class.method(...)` |
+| Preprocessor macro | `#define NAME value`, `#ifdef NAME` |
 | Namespace | `namespace n { ... }`, `n::f()`, `use namespace n;` |
 | File-level global variable | `static int x = 0;` |
 | Include a library | `use math;` |
@@ -2182,7 +2448,10 @@ The compiler reports code errors in English: for each one it gives the file, lin
 | `Token ... does not match ...` | a different character stands where one is required | most often a missing parenthesis, for example in `while` |
 | `Unknown expression!` | the compiler didn't understand the expression | check for typos and extra characters |
 | `Unknown type for codegen: ...` | no such type | check the type name (for example, `byte` doesn't exist) |
-| `null has no standalone value` | `null` used outside an assignment (for example, `x == null`) | comparisons with `null` aren't supported yet |
+| `null has no standalone value` | `null` used outside an assignment, comparison, or argument list | compare a pointer/object with `null` using `==` / `!=`, or assign `x = null;` |
+| `Set literal needs a type context: set<T> x = { ... };` | a `{...}` set literal written without a type | declare `set<int> s = {1, 2};` |
+| `Set literal { ... } can only initialize a set<T>!` | `{...}` was assigned to a non-set variable | declare the variable as `set<T>` |
+| `Invalid \x escape: expected hex digit` (similarly for `\X`, `\o`, `\O`, `\B`) | no digit after the prefix, or the value is outside the byte range | provide digits: `\x41`, `\o101`, `\B01000001` |
 | `'+' needs a string on both sides: use $"...{x}..." or x.to_str()` | a number or character is added to a string | use `$"..."` or `to_str()` |
 | `Empty expression in f-string!` | empty `{}` in a template | write an expression or remove the braces |
 | `Single '}' in f-string: write '}}'!` | a lone `}` in a template | double it: `}}` |
@@ -2206,13 +2475,10 @@ While the program runs, the errors `Index out of range`, `Division by zero`, and
 
 ## Not yet supported
 
-Version 0.5 is not the end of the road. Not yet supported:
+Version 0.6 is not the end of the road. Not yet supported:
 
-- comparison with `null` (`x == null`);
 - compound assignment for list elements and fields via dot (`a[i] += 1`, `obj.x += 1`; use `++` or the full form);
-- reading a whole line via `input_in` (there is `console.read_line()`);
-- your own templates (generics);
-- sets, queues, and other collections.
+- queues, stacks, and other collections besides `list`, `dict`, `set`.
 
 ## Known issues
 
@@ -2220,12 +2486,13 @@ Version 0.5 is not the end of the road. Not yet supported:
 - Floating-point numbers inside lists and dictionaries are printed with six digits after the decimal point.
 - Output from several threads at once may get interleaved: protect it with a mutex.
 - `bit_mask(n)` always returns a `long`.
-- In quoted strings, a backslash before an ordinary character stays as is (e.g. `\q` prints `\q`); the `\\` escape produces a single backslash.
+- In quoted strings, a backslash before an unknown ordinary character stays as is (e.g. `\q` prints `\q`); `\\` produces a single backslash, while `\x`/`\X`, `\o`/`\O`, and `\B` produce a single byte.
 
 ## Version history
 
 | Version | What's new |
 |---|---|
+| 0.6 | **language**: preprocessor (`#define` / `#undef`, function-like macros, `#if` / `#elif` / `#else` / `#endif`, `#ifdef` / `#ifndef`, `#error`, `-D` / `-U`, `__FAB__` and `__FAB_VERSION__`); interfaces `interface`, `override`, `is`, `abstract class` / `abstract define`; user-defined templates `class Box<T>`, `struct Pair<A,B>`, `interface I<T>`, template functions; `switch` / `case` / `default`; `null` comparisons (`==` / `!=`), pointers and references (`T*`, `T&`, `const T*`), `&x` and `*p`; the `set<T>` type with `{...}` literals; escape sequences `\b`, `\f`, `\v`, `\xHH` / `\XHH`, `\oNNN` / `\ONNN`, `\BXXXXXXXX`. **Compiler and libraries**: `native define`, `--lib`, `--MFT`, `--emit-manifest`, building static libraries with `-c -o name.lib` / `.a`, GUI subsystem (`no_console(true)`); new `net` (`socket`), `gui`, and `process` libraries. |
 | 0.5 | **language**: `try` / `catch` / `finally` with typed `catch (T e)` and catch-all `catch (e)` (runtime errors still can't be caught); `struct` value types; `enum`; `protected:` visibility; explicit `cast<type>(x)`; `await` for `thread` results; unsigned integer types `un int` / `un short` / `un long` (`unint` / `unshort` / `unlong`; `un char` partial; `UINT_MAX` / `USHORT_MAX` / `ULONG_MAX`); conditional operator `a ? b : c`; objects printable via `to_str() -> string`; `0x` / `0b` / `0o` number prefixes; `\\` escape. **libraries**: `convert` (number bases, parsing, Base64, Roman numerals, sizes; `hex` / `oct` / `bin` / `radixnum`), `json`, `path` (paths, filesystem, `fileinfo`, `tempdir`); `console.set_encoding`. |
 | 0.4 | **language**: `++` and `--` operators (for variables, list elements, and fields); template strings `$"...{x}..."`; string comparison via `==`, `!=`, `<`, `>`, `<=`, `>=`; the `for (x in ...)` loop over lists, dictionaries, and strings; namespaces `namespace`, `use namespace`, and `::`; the `throw` statement; named arguments `f(b = 2)`; default values for methods and constructors; initial class field values; assigning a field by its bare name inside a method; reading and writing `d[key]` in dictionaries with any keys; `writeln;` without a value; concatenation of adjacent string literals; the escape sequences `\0` and `\a`. **Reliability**: bounds checking for `a[i]`, division-by-zero checking, null-reference checking, compiler warnings; error messages with the file, line, and underlined code, several errors per run. **Libraries**: `bits` (bitwise operations), `strbuf` (string builder), `thread` (threads via `spawn` and mutexes). **Speed**: faster output via `write` / `writeln` and faster string handling |
 | 0.3 | **classes**: fields, methods, constructors and destructors, `public` / `private`, inheritance and virtual methods, `super`, static methods, `new` and `delete`; global variables and `static` for file-level variables; `auto`; the `long double` type; number suffixes (`7s`, `10L`, `1.5f`, `2d`, `1.5L`), the `_` separator and the `1e6` exponent in numbers; default values for function arguments; writing `a[i] = x` and reading `d[key]` for numeric keys; an empty list `[]` and typeless lists; `bool` printed as `true` / `false`; new libraries `random`, `io` (the `file` type), `system`, `date` (the `date` and `time` types), and `console`; `size_of`, `type`, and `asm`; compiler options `-o`, `-O0`-`-O3`, `-Os`, `-Oz`, `-c`, `-S`, `--emit-llvm`, `--check`, `-r`, `--keep-obj`, `--cpu`, `-V`; `use "file.fab"` searches next to the program first |

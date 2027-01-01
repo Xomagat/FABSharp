@@ -66,6 +66,7 @@ Lexer::Lexer(std::string code, int file)
     pos = 0;
 
     tokens = std::vector<Token>();
+    tokens.reserve(code.size() / 4 + 16);
 }
 
 std::vector<Token> Lexer::tokenize()
